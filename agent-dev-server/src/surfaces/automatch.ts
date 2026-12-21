@@ -24,6 +24,7 @@ const actionKeys: Record<string, string[]> = {
   setFuelPrice: ['type', 'eur'],
   setOwnershipYears: ['type', 'years'],
   replaceCar: ['type', 'slot', 'carId'],
+  addCar: ['type', 'carId'],
   removeCar: ['type', 'carId'],
   requestTestDrive: ['type', 'carId'],
 };
@@ -113,6 +114,7 @@ function validateActions(value: unknown[]): string[] {
           problems.push(`${prefix} needs a valid slot and a car from the supplied catalogue.`);
         }
         break;
+      case 'addCar':
       case 'removeCar':
       case 'requestTestDrive':
         if (typeof action.carId !== 'string' || !catalogIds.has(action.carId)) {
@@ -280,16 +282,16 @@ function fallbackTemplate(props: Record<string, unknown>): string {
 const actionItem: Record<string, PropSpec> = {
   type: {
     type: 'string',
-    enum: ['setAnnualKm', 'setFuelPrice', 'setOwnershipYears', 'replaceCar', 'removeCar', 'requestTestDrive'],
+    enum: ['setAnnualKm', 'setFuelPrice', 'setOwnershipYears', 'replaceCar', 'addCar', 'removeCar', 'requestTestDrive'],
     description: 'One supported operation name; use only the matching value field.',
   },
   km: { type: 'number', description: 'Annual kilometres for setAnnualKm.' },
   eur: { type: 'number', description: 'Fuel price in euros per litre for setFuelPrice.' },
   years: { type: 'number', description: 'Ownership years (1–5) for setOwnershipYears.' },
-  slot: { type: 'number', description: 'Zero-based comparison slot for replaceCar.' },
+  slot: { type: 'number', description: 'Zero-based comparison slot (0–2) for replaceCar. An empty slot adds the car after the current ones.' },
   carId: {
     type: 'string',
-    description: 'An exact car id from the six-car catalogue, used by replaceCar, removeCar, or requestTestDrive.',
+    description: 'An exact car id from the six-car catalogue, used by replaceCar, addCar, removeCar, or requestTestDrive.',
   },
 };
 
@@ -325,7 +327,7 @@ export const AUTOMATCH: ComponentContract = {
       type: 'array',
       required: true,
       items: { type: 'string', description: 'Exact catalogue car id.' },
-      description: 'Current selection of zero to three unique catalogue ids, in comparison-column order. Use [] during intake and when no cars remain.',
+      description: 'Current selection of zero to three unique catalogue ids, in comparison-column order. Use [] during intake and when no cars remain. This only sets the first comparison; afterwards change cars with addCar, replaceCar or removeCar actions.',
     },
     annualKm: {
       type: 'number',
@@ -355,13 +357,13 @@ export const AUTOMATCH: ComponentContract = {
           description: 'Current shopper priorities, when known.',
         },
       },
-      description: 'Current stated shopper constraints. Omit unknown facts; the UI uses these to reject replacements that violate explicit budget, body or minimum-year constraints.',
+      description: 'Current stated shopper constraints. Omit unknown facts; the UI uses these to reject added or replacement cars that violate explicit budget, body or minimum-year constraints.',
     },
     actions: {
       type: 'array',
       items: actionItem,
       description:
-        'Optional ordered operations for the existing card only. Allowed shapes are setAnnualKm {km}, setFuelPrice {eur}, setOwnershipYears {years}, replaceCar {slot, carId}, removeCar {carId}, and requestTestDrive {carId}. Send no other operation or extra fields. The UI validates all values; a requestTestDrive only displays the fixed demo notice and never contacts a calendar.',
+        'Optional ordered operations for the existing card only. Allowed shapes are setAnnualKm {km}, setFuelPrice {eur}, setOwnershipYears {years}, replaceCar {slot, carId}, addCar {carId}, removeCar {carId}, and requestTestDrive {carId}. Send no other operation or extra fields. The UI validates all values; a requestTestDrive only displays the fixed demo notice and never contacts a calendar.',
     },
   },
   publishes: {

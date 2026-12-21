@@ -22,13 +22,14 @@ import {
 type Kind = 'annualKm' | 'fuelPriceEur' | 'ownershipYears';
 type CostDelta = { carId: string; annualFrom: number; annualTo: number; totalFrom: number; totalTo: number };
 type Change = {
-  kind: Kind | 'replaceCar' | 'removeCar'; from?: number; to?: number;
+  kind: Kind | 'replaceCar' | 'addCar' | 'removeCar'; from?: number; to?: number;
   carId?: string; fromCarId?: string; toCarId?: string; priceFrom?: number; priceTo?: number;
   annualFrom?: number; annualTo?: number; totalFrom?: number; totalTo?: number; costs?: CostDelta[];
 };
 type Settings = { carIds: string[]; annualKm: number; fuelPriceEur: number; ownershipYears: number };
 type Action = Record<string, unknown>;
 const SYNC_DELAY_MS = 400;
+const MAX_CARS = 3;
 const KNOWN = new Set(AUTO_MATCH_CATALOG.map((car) => car.id));
 const LOCALES: Record<AutoMatchLanguage, string> = { en: 'en-GB', sq: 'sq-AL', sr: 'sr-Latn-RS' };
 const pathFor: Record<Kind, string> = {
@@ -83,8 +84,8 @@ function validAction(action: unknown): action is Action {
     case 'setAnnualKm': return valid(['type', 'km']) && typeof a.km === 'number' && Number.isInteger(a.km) && a.km >= 0 && a.km <= 100000;
     case 'setFuelPrice': return valid(['type', 'eur']) && typeof a.eur === 'number' && a.eur >= 0 && a.eur <= 20 && Math.abs(a.eur * 100 - Math.round(a.eur * 100)) < 1e-8;
     case 'setOwnershipYears': return valid(['type', 'years']) && typeof a.years === 'number' && Number.isInteger(a.years) && a.years >= 1 && a.years <= 5;
-    case 'replaceCar': return valid(['type', 'slot', 'carId']) && typeof a.slot === 'number' && Number.isInteger(a.slot) && a.slot >= 0 && a.slot < 3 && typeof a.carId === 'string' && KNOWN.has(a.carId);
-    case 'removeCar': case 'requestTestDrive': return valid(['type', 'carId']) && typeof a.carId === 'string' && KNOWN.has(a.carId);
+    case 'replaceCar': return valid(['type', 'slot', 'carId']) && typeof a.slot === 'number' && Number.isInteger(a.slot) && a.slot >= 0 && a.slot < MAX_CARS && typeof a.carId === 'string' && KNOWN.has(a.carId);
+    case 'addCar': case 'removeCar': case 'requestTestDrive': return valid(['type', 'carId']) && typeof a.carId === 'string' && KNOWN.has(a.carId);
     default: return false;
   }
 }
@@ -204,6 +205,18 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
           notice = '';
           continue;
         }
+        // Replacing an empty slot is the same as adding a car: columns have no gaps.
+        if (a.type === 'addCar' || (a.type === 'replaceCar' && Number(a.slot) >= next.carIds.length)) {
+          const added = getAutoMatchCar(a.carId);
+          if (!added) { notice = 'invalid'; continue; }
+          if (next.carIds.includes(added.id)) { notice = ''; continue; }
+          if (next.carIds.length >= MAX_CARS) { notice = 'full'; continue; }
+          if (!criteriaMatch(added, criteria)) { notice = 'noMatch'; continue; }
+          next = { ...next, carIds: [...next.carIds, added.id] };
+          nextChanges.push({ kind: 'addCar', carId: added.id });
+          notice = '';
+          continue;
+        }
         if (a.type === 'replaceCar') {
           const slot = Number(a.slot);
           const replacement = getAutoMatchCar(a.carId);
@@ -293,7 +306,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const totalFor = (car: AutoMatchCar) => calculateTotalCost(car, settings.annualKm, settings.fuelPriceEur, settings.ownershipYears);
   const lowestAnnual = vehicles.length ? Math.min(...vehicles.map(costFor)) : -1;
   const lowestTotal = vehicles.length ? Math.min(...vehicles.map(totalFor)) : -1;
-  const noticeText = actionNotice === 'noMatch' ? copy.noMatchingCar : actionNotice === 'missing' ? copy.missingCar : actionNotice === 'invalid' ? copy.invalidAction : '';
+  const noticeText = actionNotice === 'noMatch' ? copy.noMatchingCar : actionNotice === 'full' ? copy.comparisonFull : actionNotice === 'missing' ? copy.missingCar : actionNotice === 'invalid' ? copy.invalidAction : '';
   const headline = str(node.props.headline);
   const message = str(node.props.message);
 
@@ -329,42 +342,43 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
               <span id="automatch-years-help" className="text-sm text-muted-foreground">{copy.ownershipYearsHelp}</span><span id="automatch-years-error" aria-live="polite" className="text-sm text-destructive">{errorFor('ownershipYears')}</span>
             </div>
           </div>
-          {changes.length ? <aside role="status" aria-live="polite" className="space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-base">
-            {changes.map((change, i) => <div key={`${change.kind}-${i}`} className="space-y-1">
-              {change.kind === 'replaceCar' ? <><p>{copy.replaced}: <del>{nameOf(change.fromCarId)} · {fmtMoney.format(change.priceFrom ?? 0)}</del> → <strong>{nameOf(change.toCarId)} · {fmtMoney.format(change.priceTo ?? 0)}</strong> ({signedMoney((change.priceTo ?? 0) - (change.priceFrom ?? 0))})</p>
-                <p>{copy.annualFuelCost}: {renderDelta(change.annualFrom ?? 0, change.annualTo ?? 0)} · {copy.totalCost.replace('{years}', String(settings.ownershipYears))}: {renderDelta(change.totalFrom ?? 0, change.totalTo ?? 0)}</p></>
-                : change.kind === 'removeCar' ? <p><del>{nameOf(change.carId)}</del> → {copy.removed}</p>
-                : <><p>{copy.changed} · {labelFor(change.kind, copy)}: {renderSettingDelta(change.kind, change.from ?? 0, change.to ?? 0)}</p>
-                  {(change.costs ?? []).map((d) => <p key={d.carId} className="text-sm">{nameOf(d.carId)} · {copy.annualFuelCost}: {renderDelta(d.annualFrom, d.annualTo)} · {copy.totalCost.replace('{years}', String(settings.ownershipYears))}: {renderDelta(d.totalFrom, d.totalTo)}</p>)}</>}
-            </div>)}
-          </aside> : null}
-          {noticeText ? <p role="status" aria-live="polite" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-base">{noticeText}</p> : null}
-          <div className="max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-border">
-            <table className="w-full border-collapse text-start" aria-label={copy.comparisonTitle}>
-              <thead><tr><th className="min-w-32 border-b border-border p-3" aria-hidden="true"></th>
-                {vehicles.map((car) => <th key={car.id} scope="col" className="min-w-44 border-b border-border p-3 text-start align-top">
-                  <h3 className="text-base font-semibold">{car.make} {car.model}</h3><p className="text-sm text-muted-foreground">{car.year} · {car.body === 'suv' ? copy.suv : copy.sedan} · {copy.diesel}</p>
-                  <div className="mt-3 flex flex-wrap gap-2">{car.listingUrl ? <a href={car.listingUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">{copy.viewListing}</a> : null}
-                    <button type="button" disabled={!api} onClick={() => api?.dispatch('request_service_records', { carId: car.id, carName: `${car.make} ${car.model}`, statedHistory: car.serviceHistory }, copy.askServiceRecords)} className="rounded-full border border-border bg-background px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50">{copy.askServiceRecords}</button>
-                    <button type="button" disabled={!api} onClick={() => api?.dispatch('request_test_drive', { carId: car.id, carName: `${car.make} ${car.model}`, priceEur: car.priceEur }, copy.askTestDrive)} className="rounded-full border border-border bg-background px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50">{copy.askTestDrive}</button>
-                  </div>
-                </th>)}</tr></thead>
-              <tbody>
-                {vehicles.length ? <>
-                  <Row label={copy.price}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{fmtMoney.format(c.priceEur)}</td>)}</Row>
-                  <Row label={copy.year}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{c.year}</td>)}</Row>
-                  <Row label={copy.odometer}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{fmtNumber.format(c.odometerKm)} km</td>)}</Row>
-                  <Row label={copy.power}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{c.powerHp} hp</td>)}</Row>
-                  <Row label={copy.fuelUse}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{c.fuelLPer100.toFixed(1)} L/100 km</td>)}</Row>
-                  <Row label={copy.serviceHistory}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{serviceText(c)}</td>)}</Row>
-                  <Row label={copy.owners}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{ownerText(c)}</td>)}</Row>
-                  <Row label={copy.annualFuelCost}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3 tabular-nums">{fmtMoney.format(costFor(c))}{costFor(c) === lowestAnnual ? <span className="mt-1 block text-sm font-semibold">{copy.lowestAnnualFuelCost}</span> : null}</td>)}</Row>
-                  <Row label={copy.totalCost.replace('{years}', String(settings.ownershipYears))}>{vehicles.map((c) => <td key={c.id} className="p-3 tabular-nums">{fmtMoney.format(totalFor(c))}{totalFor(c) === lowestTotal ? <span className="mt-1 block text-sm font-semibold">{copy.lowestTotalCost}</span> : null}</td>)}</Row>
-                </> : null}
-              </tbody>
-            </table>
-          </div>
         </>}
+        {changes.length ? <aside role="status" aria-live="polite" className="space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-base">
+          {changes.map((change, i) => <div key={`${change.kind}-${i}`} className="space-y-1">
+            {change.kind === 'replaceCar' ? <><p>{copy.replaced}: <del>{nameOf(change.fromCarId)} · {fmtMoney.format(change.priceFrom ?? 0)}</del> → <strong>{nameOf(change.toCarId)} · {fmtMoney.format(change.priceTo ?? 0)}</strong> ({signedMoney((change.priceTo ?? 0) - (change.priceFrom ?? 0))})</p>
+              <p>{copy.annualFuelCost}: {renderDelta(change.annualFrom ?? 0, change.annualTo ?? 0)} · {copy.totalCost.replace('{years}', String(settings.ownershipYears))}: {renderDelta(change.totalFrom ?? 0, change.totalTo ?? 0)}</p></>
+              : change.kind === 'addCar' ? <p><strong>{nameOf(change.carId)}</strong> → {copy.added}</p>
+              : change.kind === 'removeCar' ? <p><del>{nameOf(change.carId)}</del> → {copy.removed}</p>
+              : <><p>{copy.changed} · {labelFor(change.kind, copy)}: {renderSettingDelta(change.kind, change.from ?? 0, change.to ?? 0)}</p>
+                {(change.costs ?? []).map((d) => <p key={d.carId} className="text-sm">{nameOf(d.carId)} · {copy.annualFuelCost}: {renderDelta(d.annualFrom, d.annualTo)} · {copy.totalCost.replace('{years}', String(settings.ownershipYears))}: {renderDelta(d.totalFrom, d.totalTo)}</p>)}</>}
+          </div>)}
+        </aside> : null}
+        {noticeText ? <p role="status" aria-live="polite" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-base">{noticeText}</p> : null}
+        {vehicles.length ? <div className="max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-border">
+          <table className="w-full border-collapse text-start" aria-label={copy.comparisonTitle}>
+            <thead><tr><th className="min-w-32 border-b border-border p-3" aria-hidden="true"></th>
+              {vehicles.map((car) => <th key={car.id} scope="col" className="min-w-44 border-b border-border p-3 text-start align-top">
+                <h3 className="text-base font-semibold">{car.make} {car.model}</h3><p className="text-sm text-muted-foreground">{car.year} · {car.body === 'suv' ? copy.suv : copy.sedan} · {copy.diesel}</p>
+                <div className="mt-3 flex flex-wrap gap-2">{car.listingUrl ? <a href={car.listingUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">{copy.viewListing}</a> : null}
+                  <button type="button" disabled={!api} onClick={() => api?.dispatch('request_service_records', { carId: car.id, carName: `${car.make} ${car.model}`, statedHistory: car.serviceHistory }, copy.askServiceRecords)} className="rounded-full border border-border bg-background px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50">{copy.askServiceRecords}</button>
+                  <button type="button" disabled={!api} onClick={() => api?.dispatch('request_test_drive', { carId: car.id, carName: `${car.make} ${car.model}`, priceEur: car.priceEur }, copy.askTestDrive)} className="rounded-full border border-border bg-background px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50">{copy.askTestDrive}</button>
+                </div>
+              </th>)}</tr></thead>
+            <tbody>
+              {vehicles.length ? <>
+                <Row label={copy.price}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{fmtMoney.format(c.priceEur)}</td>)}</Row>
+                <Row label={copy.year}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{c.year}</td>)}</Row>
+                <Row label={copy.odometer}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{fmtNumber.format(c.odometerKm)} km</td>)}</Row>
+                <Row label={copy.power}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{c.powerHp} hp</td>)}</Row>
+                <Row label={copy.fuelUse}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{c.fuelLPer100.toFixed(1)} L/100 km</td>)}</Row>
+                <Row label={copy.serviceHistory}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{serviceText(c)}</td>)}</Row>
+                <Row label={copy.owners}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3">{ownerText(c)}</td>)}</Row>
+                <Row label={copy.annualFuelCost}>{vehicles.map((c) => <td key={c.id} className="border-b border-border p-3 tabular-nums">{fmtMoney.format(costFor(c))}{costFor(c) === lowestAnnual ? <span className="mt-1 block text-sm font-semibold">{copy.lowestAnnualFuelCost}</span> : null}</td>)}</Row>
+                <Row label={copy.totalCost.replace('{years}', String(settings.ownershipYears))}>{vehicles.map((c) => <td key={c.id} className="p-3 tabular-nums">{fmtMoney.format(totalFor(c))}{totalFor(c) === lowestTotal ? <span className="mt-1 block text-sm font-semibold">{copy.lowestTotalCost}</span> : null}</td>)}</Row>
+              </> : null}
+            </tbody>
+          </table>
+        </div> : null}
         {testDrives.map((carId) => <p key={carId} role="status" className="rounded-lg border border-border bg-muted/40 p-3 text-base">{AUTO_MATCH_TEST_DRIVE_NOTICE}</p>)}
       </section> : null}
     </article>

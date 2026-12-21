@@ -173,6 +173,8 @@ export interface AutoMatchCopy {
   invalidAction: string;
   noMatchingCar: string;
   missingCar: string;
+  comparisonFull: string;
+  added: string;
   removed: string;
   replaced: string;
   changed: string;
@@ -220,6 +222,8 @@ export const AUTO_MATCH_COPY: Record<AutoMatchLanguage, AutoMatchCopy> = {
     invalidAction: 'That update is invalid. The comparison was left unchanged.',
     noMatchingCar: 'No car fits the current constraints. The comparison is unchanged; which constraint would you like to relax?',
     missingCar: 'That car is not in the current comparison.',
+    comparisonFull: 'The comparison already has three cars. Which one would you like to swap or remove?',
+    added: 'Added to the comparison',
     removed: 'Removed from the comparison',
     replaced: 'Changed car',
     changed: 'Updated value',
@@ -265,6 +269,8 @@ export const AUTO_MATCH_COPY: Record<AutoMatchLanguage, AutoMatchCopy> = {
     invalidAction: 'Ky përditësim është i pavlefshëm. Krahasimi nuk u ndryshua.',
     noMatchingCar: 'Asnjë veturë nuk i plotëson kufizimet aktuale. Krahasimi nuk ndryshoi; cilin kufizim dëshiron të lehtësosh?',
     missingCar: 'Kjo veturë nuk është në krahasimin aktual.',
+    comparisonFull: 'Krahasimi ka tashmë tri vetura. Cilën dëshiron ta ndërrosh ose ta heqësh?',
+    added: 'U shtua në krahasim',
     removed: 'U hoq nga krahasimi',
     replaced: 'Vetura u ndryshua',
     changed: 'Vlera u përditësua',
@@ -310,6 +316,8 @@ export const AUTO_MATCH_COPY: Record<AutoMatchLanguage, AutoMatchCopy> = {
     invalidAction: 'Ovo ažuriranje nije ispravno. Poređenje nije promenjeno.',
     noMatchingCar: 'Nijedno vozilo ne ispunjava trenutne uslove. Poređenje je sačuvano; koji uslov želiš da ublažiš?',
     missingCar: 'To vozilo nije u trenutnom poređenju.',
+    comparisonFull: 'Poređenje već ima tri vozila. Koje želiš da zameniš ili ukloniš?',
+    added: 'Dodato u poređenje',
     removed: 'Uklonjeno iz poređenja',
     replaced: 'Vozilo je zamenjeno',
     changed: 'Vrednost je ažurirana',

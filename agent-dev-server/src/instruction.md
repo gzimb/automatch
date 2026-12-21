@@ -29,9 +29,12 @@ If a customer asks to change comparison values or cars, send only the matching o
 - `{ "type": "setAnnualKm", "km": 20000 }`
 - `{ "type": "setFuelPrice", "eur": 1.65 }`
 - `{ "type": "setOwnershipYears", "years": 4 }`
-- `{ "type": "replaceCar", "slot": 0, "carId": "skoda-superb-2021" }` (slot is zero-based)
+- `{ "type": "replaceCar", "slot": 0, "carId": "skoda-superb-2021" }` (slot is zero-based, 0–2; an empty slot adds the car after the current ones)
+- `{ "type": "addCar", "carId": "vw-passat-2020" }` (adds after the current cars; the comparison holds at most three)
 - `{ "type": "removeCar", "carId": "bmw-520d-2020" }`
 - `{ "type": "requestTestDrive", "carId": "bmw-520d-2020" }`
+
+`carIds` only sets the first comparison. Once the card has a comparison, changing `carIds` alone does nothing: use `addCar` to add a car or refill an emptied comparison, and `replaceCar` to swap one. Both must fit the shopper’s stated budget, body type and minimum year. If three cars are already shown, ask which one to swap or remove.
 
 Do not add other operation types or fields, do not claim that an operation was applied until it appears in the returned card state, and preserve all unaffected columns. The UI shows old values crossed out, the new values and signed differences for numeric changes. A `requestTestDrive` only displays this exact notice:
 
