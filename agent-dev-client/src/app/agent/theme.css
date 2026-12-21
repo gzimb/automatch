@@ -1,0 +1,34 @@
+/*
+ * This agent's brand palette includes the interface accent and both voice
+ * states. `--primary` themes send buttons, links, selected states, chips and
+ * CTAs across the shell and rendered surfaces; `--primary-foreground` keeps
+ * text on that accent readable. Voice colors do not inherit `--primary`:
+ * choose distinct brand shades for listening (visitor) and speaking (assistant).
+ * Values are `H S% L%` triples (the theme's hsl() convention).
+ * Uncomment and adapt all four tokens in both themes to brand the agent:
+ *
+ * :root.light {
+ *   --primary: 245 58% 51%;
+ *   --primary-foreground: 0 0% 100%;
+ *   --voice-wave-listening: 275 52% 56%;
+ *   --voice-wave-speaking: 245 58% 51%;
+ * }
+ * :root.dark {
+ *   --primary: 234 100% 77%;
+ *   --primary-foreground: 231 47% 9%;
+ *   --voice-wave-listening: 284 70% 78%;
+ *   --voice-wave-speaking: 234 100% 77%;
+ * }
+ *
+ * Leave this commented to keep the default monochrome interface and distinct
+ * voice colors from the theme-color files. When branding, retain those voice
+ * defaults only if they fit the intended identity. Check both voice states
+ * for visibility and distinctness in light and dark themes.
+ *
+ * Waiting uses the same voice colors in a moving wave highlight, with no
+ * separate loading bar. For wave-only changes, use its dedicated tokens
+ * without recoloring shared input and control tokens.
+ * Optional unitless tuning: --voice-wave-frequency (0.01–0.04, default 0.02),
+ * --voice-wave-speed (0.5–1.5, default 1), --voice-wave-width (2–6, default 4.5).
+ * Keep audio level conditioning and voice controls intact when styling.
+ */
