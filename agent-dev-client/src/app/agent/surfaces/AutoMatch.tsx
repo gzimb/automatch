@@ -28,6 +28,7 @@ type Change = {
 };
 type Settings = { carIds: string[]; annualKm: number; fuelPriceEur: number; ownershipYears: number };
 type Action = Record<string, unknown>;
+const SYNC_DELAY_MS = 400;
 const KNOWN = new Set(AUTO_MATCH_CATALOG.map((car) => car.id));
 const LOCALES: Record<AutoMatchLanguage, string> = { en: 'en-GB', sq: 'sq-AL', sr: 'sr-Latn-RS' };
 const pathFor: Record<Kind, string> = {
@@ -140,13 +141,32 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  // Visitor edits reach the server shortly after they stop. Sending a message syncs too (SurfaceRenderer).
+  const apiRef = useRef(api);
+  apiRef.current = api;
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncNow = () => {
+    if (syncTimer.current === null) return;
+    clearTimeout(syncTimer.current);
+    syncTimer.current = null;
+    apiRef.current?.commitValue();
+  };
+  const syncSoon = () => {
+    if (syncTimer.current !== null) clearTimeout(syncTimer.current);
+    syncTimer.current = setTimeout(syncNow, SYNC_DELAY_MS);
+  };
+  useEffect(() => syncNow, []);
+
   useEffect(() => {
     if (!api || !active || isHistory) return;
     return whenAccepted(rootRef.current, () => {
-      if (api.getValue('/comparison/carIds') === undefined) api.setValue('/comparison/carIds', incomingIds);
-      if (api.getValue('/comparison/annualKm') === undefined) api.setValue('/comparison/annualKm', annualProp);
-      if (api.getValue('/comparison/fuelPriceEur') === undefined) api.setValue('/comparison/fuelPriceEur', fuelProp);
-      if (api.getValue('/comparison/ownershipYears') === undefined) api.setValue('/comparison/ownershipYears', yearsProp);
+      const initial: [string, unknown][] = [
+        ['/comparison/carIds', incomingIds], [pathFor.annualKm, annualProp],
+        [pathFor.fuelPriceEur, fuelProp], [pathFor.ownershipYears, yearsProp],
+      ];
+      const missing = initial.filter(([path]) => api.getValue(path) === undefined);
+      for (const [path, value] of missing) api.setValue(path, value);
+      if (missing.length) api.commitValue();
     });
   }, [api, active, isHistory, initialKey]);
 
@@ -222,6 +242,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
       if (nextChanges.length) api.setValue('/comparison/lastChanges', nextChanges.slice(-5));
       api.setValue('/comparison/actionNotice', notice);
       api.setValue('/comparison/testDriveResults', nextTestDrives);
+      api.commitValue();
     });
   }, [api, active, isHistory, actionKey, initialKey]);
 
@@ -247,6 +268,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
       api.setValue(pathFor[kind], value);
       api.setValue('/comparison/lastChanges', [{ kind, from: before[kind], to: value, costs: makeCosts(before.carIds, before, after) }]);
       api.setValue('/comparison/actionNotice', '');
+      syncSoon();
     }
     stageFieldDraft(api, { id: kind, label: labelFor(kind, copy), instruction: copy.changed, context: { component: 'AutoMatch', field: kind }, fields: [{ id: kind, label: labelFor(kind, copy), path: pathFor[kind], kind: 'number' }] });
   };
@@ -283,20 +305,20 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
           <div className="grid grid-cols-1 gap-4 @md/automatch:grid-cols-3">
             <div className="flex flex-col gap-2 text-base font-medium"><label htmlFor="automatch-km-range">{copy.annualKm}</label>
               <input id="automatch-km-range" name="annualKmRange" type="range" min="0" max="100000" step="500" value={settings.annualKm} aria-describedby="automatch-km-help" disabled={!api}
-                onChange={(e) => updateSetting('annualKm', e.target.value)} className="accent-primary" />
+                onChange={(e) => updateSetting('annualKm', e.target.value)} onBlur={syncNow} className="accent-primary" />
               <label htmlFor="automatch-km-number" className="sr-only">{copy.annualKm} ({copy.annualKmUnit})</label>
               <input id="automatch-km-number" name="annualKm" type="number" min="0" max="100000" step="1" value={drafts.annualKm ?? String(settings.annualKm)} aria-invalid={Boolean(errors.annualKm)} aria-describedby="automatch-km-help automatch-km-error" disabled={!api}
-                onChange={(e) => updateSetting('annualKm', e.target.value)} onBlur={() => api?.commitValue()} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
+                onChange={(e) => updateSetting('annualKm', e.target.value)} onBlur={syncNow} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
               <span id="automatch-km-help" className="text-sm text-muted-foreground">{copy.annualKmHelp}</span><span id="automatch-km-error" aria-live="polite" className="text-sm text-destructive">{errors.annualKm}</span>
             </div>
             <div className="flex flex-col gap-2 text-base font-medium"><label htmlFor="automatch-fuel-price">{copy.fuelPrice}</label>
               <input id="automatch-fuel-price" name="fuelPriceEur" type="number" min="0" max="20" step="0.01" value={drafts.fuelPriceEur ?? String(settings.fuelPriceEur)} aria-label={`${copy.fuelPrice} (${copy.fuelPriceUnit})`} aria-invalid={Boolean(errors.fuelPriceEur)} aria-describedby="automatch-fuel-help automatch-fuel-error" disabled={!api}
-                onChange={(e) => updateSetting('fuelPriceEur', e.target.value)} onBlur={() => api?.commitValue()} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
+                onChange={(e) => updateSetting('fuelPriceEur', e.target.value)} onBlur={syncNow} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
               <span id="automatch-fuel-help" className="text-sm text-muted-foreground">{copy.fuelPriceHelp}</span><span id="automatch-fuel-error" aria-live="polite" className="text-sm text-destructive">{errors.fuelPriceEur}</span>
             </div>
             <div className="flex flex-col gap-2 text-base font-medium"><label htmlFor="automatch-ownership-years">{copy.ownershipYears}</label>
               <input id="automatch-ownership-years" name="ownershipYears" type="number" min="1" max="5" step="1" value={drafts.ownershipYears ?? String(settings.ownershipYears)} aria-label={`${copy.ownershipYears} (${copy.ownershipYearsUnit})`} aria-invalid={Boolean(errors.ownershipYears)} aria-describedby="automatch-years-help automatch-years-error" disabled={!api}
-                onChange={(e) => updateSetting('ownershipYears', e.target.value)} onBlur={() => api?.commitValue()} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
+                onChange={(e) => updateSetting('ownershipYears', e.target.value)} onBlur={syncNow} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
               <span id="automatch-years-help" className="text-sm text-muted-foreground">{copy.ownershipYearsHelp}</span><span id="automatch-years-error" aria-live="polite" className="text-sm text-destructive">{errors.ownershipYears}</span>
             </div>
           </div>

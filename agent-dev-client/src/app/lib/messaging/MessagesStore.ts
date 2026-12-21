@@ -37,6 +37,7 @@ import {
 } from './signal-tool-payload.ts';
 
 const INITIAL_MESSAGE_TEXT = '[user opened the agent]';
+const SCREEN_SYNC_LIMIT_MS = 3000;
 
 export class MessagesStore implements IStreamingStore {
   userRequestPending = false;
@@ -87,6 +88,10 @@ export class MessagesStore implements IStreamingStore {
   /** Progress-as-narrative for the stage dock, fed by the agui consumer's
    *  observability tap. */
   readonly narration = new NarrationStore();
+
+  /** Syncs owned by the screens on show, run right before a typed or recorded message is sent so
+   *  the agent's `<ui_state>` matches what the visitor sees. */
+  readonly beforeSend = new Set<() => Promise<void>>();
 
   readonly notificationsStore: NotificationStore;
   readonly memoryStore: MemoryStore;
@@ -167,6 +172,7 @@ export class MessagesStore implements IStreamingStore {
         memoryStore: false,
         uiState: false,
         a2uiSurfaces: false,
+        beforeSend: false,
         narration: false,
       },
       { autoBind: true },
@@ -352,6 +358,11 @@ export class MessagesStore implements IStreamingStore {
       const content = this.extractMessageContent(messagePayload);
       const metadata = this.createRequestMetadata(messagePayload, requestMetadata);
 
+      await this.#syncScreens(metadata);
+      if (!this.#streamController.isCurrentRequest(completionPromise)) {
+        return;
+      }
+
       const admission = wsManager.sendMessage(content, {
         files: props.files,
         memoryBank: this.memoryStore.getAll(),
@@ -383,6 +394,23 @@ export class MessagesStore implements IStreamingStore {
   }
 
   /**
+   * A direct screen action (`channel: 'screen'`) has already synced its complete inputs. Syncing
+   * again would replace them with a copy that leaves out sensitive fields, so it is skipped.
+   * A failed or slow sync never blocks the message.
+   */
+  async #syncScreens(metadata: Record<string, unknown>): Promise<void> {
+    if (metadata.channel === 'screen' || this.beforeSend.size === 0) {
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SCREEN_SYNC_LIMIT_MS);
+    });
+    await Promise.race([Promise.allSettled([...this.beforeSend].map((sync) => sync())), limit]);
+    clearTimeout(timer);
+  }
+
+  /**
    * Query-mode send: behaves like `sendMessage()` from a UI perspective
    * (pending/progress), but also returns a `responseId` for correlation.
    *
@@ -408,6 +436,7 @@ export class MessagesStore implements IStreamingStore {
 
       // Ensure WS is connected (idempotent, avoids depending on session init timing).
       await wsManager.connect();
+      await this.#syncScreens(metadata);
 
       const { responseId } = await wsManager.sendMessageForQuery(content, {
         files: props.files,

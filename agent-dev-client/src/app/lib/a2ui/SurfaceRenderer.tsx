@@ -172,6 +172,16 @@ export const SurfaceRenderer: FC<{
     }
   };
 
+  const latestCommit = useRef(commitTypedValues);
+  latestCommit.current = commitTypedValues;
+  useEffect(() => {
+    const sync = () => latestCommit.current();
+    messagesStore.beforeSend.add(sync);
+    return () => {
+      messagesStore.beforeSend.delete(sync);
+    };
+  }, [messagesStore]);
+
   const submit = (node: ResolvedNode): void => {
     if (!tree || isPreview() || !composerDraft) {
       return;
