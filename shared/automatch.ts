@@ -129,7 +129,6 @@ export const AUTO_MATCH_CATALOG: readonly AutoMatchCar[] = [
 
 export interface AutoMatchCopy {
   listingsChecked: string;
-  sampleData: string;
   comparisonTitle: string;
   settingsTitle: string;
   emptyComparison: string;
@@ -177,7 +176,6 @@ export interface AutoMatchCopy {
 
 export const AUTO_MATCH_COPY: AutoMatchCopy = {
   listingsChecked: 'Sample listings checked',
-  sampleData: 'Sample data only; not a live offer.',
   comparisonTitle: 'Your comparison',
   settingsTitle: 'Adjust the estimate',
   emptyComparison: 'No cars are in this comparison yet. Tell me which cars you would like to compare.',

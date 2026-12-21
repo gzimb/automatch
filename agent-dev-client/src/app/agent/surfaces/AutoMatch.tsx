@@ -312,7 +312,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
     <article ref={rootRef} className="@container/automatch mx-auto w-full max-w-container-content space-y-5 py-2 font-source-sans-pro text-foreground">
       <aside role="note" className="rounded-lg border border-border bg-muted/60 px-4 py-3"><p className="break-words text-base leading-snug" translate="no">{AUTO_MATCH_DEMO_LABEL}</p></aside>
       <header className="space-y-2"><p className="text-base font-semibold">AutoMatch</p>
-        <p className="text-sm text-muted-foreground">{AUTO_MATCH_DEALERSHIP_NAME} · {copy.listingsChecked} {formatAutoMatchListingDate()} · {copy.sampleData}</p>
+        <p className="text-sm text-muted-foreground">{AUTO_MATCH_DEALERSHIP_NAME} · {copy.listingsChecked} {formatAutoMatchListingDate()}</p>
         {headline ? <SurfaceHeader title={headline} /> : null}
       </header>
       {message ? <div className="stage-md max-w-prose text-base leading-relaxed"><LazyMarkdown text={message} /></div> : null}

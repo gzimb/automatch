@@ -260,7 +260,6 @@ function fallbackTemplate(props: Record<string, unknown>): string {
     if (Array.isArray(props.actions) && props.actions.some((action) => isRecord(action) && action.type === 'requestTestDrive')) {
       lines.push(AUTO_MATCH_TEST_DRIVE_NOTICE);
     }
-    lines.push(copy.sampleData);
   }
 
   return lines.join('\n\n');
@@ -295,7 +294,7 @@ export const AUTOMATCH: ComponentContract = {
     message: {
       type: 'string',
       required: true,
-      description: 'The assistant’s natural-language response, always in English. On the first arrival, include the exact fixed demo disclosure in this text as well as its banner.',
+      description: 'The assistant’s natural-language response, always in English. Do not repeat the demo disclaimer here; the card’s banner already shows it.',
       stream: 'grow',
     },
     mode: {
