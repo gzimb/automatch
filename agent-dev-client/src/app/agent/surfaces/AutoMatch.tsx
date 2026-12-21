@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type FC, type ReactNode } from 'react';
 import type { A2uiNodeViewProps } from '@/app/lib/a2ui/catalog.tsx';
 import { A2uiSurfaceContext } from '@/app/lib/a2ui/surface-context.ts';
 import { stageFieldDraft } from '@/app/lib/a2ui/field-draft.ts';
@@ -10,13 +10,14 @@ import {
   AUTO_MATCH_COPY,
   AUTO_MATCH_DEALERSHIP_NAME,
   AUTO_MATCH_DEMO_LABEL,
+  AUTO_MATCH_LOCALE,
   AUTO_MATCH_TEST_DRIVE_NOTICE,
   calculateAnnualFuelCost,
   calculateTotalCost,
   formatAutoMatchListingDate,
   getAutoMatchCar,
   type AutoMatchCar,
-  type AutoMatchLanguage,
+  type AutoMatchCopy,
 } from '../../../../../shared/automatch.ts';
 
 type Kind = 'annualKm' | 'fuelPriceEur' | 'ownershipYears';
@@ -31,7 +32,9 @@ type Action = Record<string, unknown>;
 const SYNC_DELAY_MS = 400;
 const MAX_CARS = 3;
 const KNOWN = new Set(AUTO_MATCH_CATALOG.map((car) => car.id));
-const LOCALES: Record<AutoMatchLanguage, string> = { en: 'en-GB', sq: 'sq-AL', sr: 'sr-Latn-RS' };
+const fmtNumber = new Intl.NumberFormat(AUTO_MATCH_LOCALE);
+const fmtMoney = new Intl.NumberFormat(AUTO_MATCH_LOCALE, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const fmtFuelPrice = new Intl.NumberFormat(AUTO_MATCH_LOCALE, { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pathFor: Record<Kind, string> = {
   annualKm: '/comparison/annualKm', fuelPriceEur: '/comparison/fuelPriceEur', ownershipYears: '/comparison/ownershipYears',
 };
@@ -105,12 +108,7 @@ function makeCosts(ids: string[], before: Settings, after: Settings): CostDelta[
 export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const api = useContext(A2uiSurfaceContext);
   const rootRef = useRef<HTMLElement | null>(null);
-  const lang: AutoMatchLanguage = node.props.language === 'sq' || node.props.language === 'sr' ? node.props.language : 'en';
-  const copy = AUTO_MATCH_COPY[lang];
-  const locale = LOCALES[lang];
-  const fmtNumber = useMemo(() => new Intl.NumberFormat(locale), [locale]);
-  const fmtMoney = useMemo(() => new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }), [locale]);
-  const fmtFuelPrice = useMemo(() => new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }), [locale]);
+  const copy = AUTO_MATCH_COPY;
   const incomingIds = safeIds(node.props.carIds);
   const annualProp = numberOr(node.props.annualKm, 15000);
   const fuelProp = numberOr(node.props.fuelPriceEur, 1.5);
@@ -314,7 +312,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
     <article ref={rootRef} className="@container/automatch mx-auto w-full max-w-container-content space-y-5 py-2 font-source-sans-pro text-foreground">
       <aside role="note" className="rounded-lg border border-border bg-muted/60 px-4 py-3"><p className="break-words text-base leading-snug" translate="no">{AUTO_MATCH_DEMO_LABEL}</p></aside>
       <header className="space-y-2"><p className="text-base font-semibold">AutoMatch</p>
-        <p className="text-sm text-muted-foreground">{AUTO_MATCH_DEALERSHIP_NAME} · {copy.listingsChecked} {formatAutoMatchListingDate(lang)} · {copy.sampleData}</p>
+        <p className="text-sm text-muted-foreground">{AUTO_MATCH_DEALERSHIP_NAME} · {copy.listingsChecked} {formatAutoMatchListingDate()} · {copy.sampleData}</p>
         {headline ? <SurfaceHeader title={headline} /> : null}
       </header>
       {message ? <div className="stage-md max-w-prose text-base leading-relaxed"><LazyMarkdown text={message} /></div> : null}
@@ -385,7 +383,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   );
 };
 
-function labelFor(kind: Kind, copy: (typeof AUTO_MATCH_COPY)[AutoMatchLanguage]): string {
+function labelFor(kind: Kind, copy: AutoMatchCopy): string {
   return kind === 'annualKm' ? copy.annualKm : kind === 'fuelPriceEur' ? copy.fuelPrice : copy.ownershipYears;
 }
 

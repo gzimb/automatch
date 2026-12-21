@@ -5,19 +5,14 @@ import {
   AUTO_MATCH_COPY,
   AUTO_MATCH_DEALERSHIP_NAME,
   AUTO_MATCH_DEMO_LABEL,
+  AUTO_MATCH_LOCALE,
   AUTO_MATCH_TEST_DRIVE_NOTICE,
   calculateAnnualFuelCost,
   calculateTotalCost,
   formatAutoMatchListingDate,
   getAutoMatchCar,
-  type AutoMatchLanguage,
 } from '../../../shared/automatch.ts';
 
-const languageLocales: Record<AutoMatchLanguage, string> = {
-  en: 'en-GB',
-  sq: 'sq-AL',
-  sr: 'sr-Latn-RS',
-};
 const catalogIds = new Set(AUTO_MATCH_CATALOG.map((car) => car.id));
 const actionKeys: Record<string, string[]> = {
   setAnnualKm: ['type', 'km'],
@@ -39,9 +34,6 @@ function buildNode(props: Record<string, unknown>): A2uiComponentNode {
     component: 'AutoMatch',
     ...(typeof props.headline === 'string' ? { headline: props.headline } : {}),
     ...(typeof props.message === 'string' ? { message: props.message } : {}),
-    ...(props.language === 'sq' || props.language === 'en' || props.language === 'sr'
-      ? { language: props.language }
-      : {}),
     ...(props.mode === 'arrival' || props.mode === 'comparison' ? { mode: props.mode } : {}),
     ...(Array.isArray(props.carIds) ? { carIds: props.carIds } : {}),
     ...(typeof props.annualKm === 'number' ? { annualKm: props.annualKm } : {}),
@@ -131,9 +123,6 @@ function validateProps(props: Record<string, unknown>): string[] {
   const problems: string[] = [];
   if (typeof props.message !== 'string' || props.message.trim().length === 0) {
     problems.push('AutoMatch needs a readable response message.');
-  }
-  if (props.language !== 'sq' && props.language !== 'en' && props.language !== 'sr') {
-    problems.push('Choose the shopper’s language: sq, en, or sr.');
   }
   if (props.mode !== 'arrival' && props.mode !== 'comparison') {
     problems.push('Choose arrival or comparison mode.');
@@ -228,8 +217,8 @@ function buildPartialNode(partialProps: Record<string, unknown>): A2uiComponentN
   return buildNode(safeProps);
 }
 
-function formatEur(amount: number, language: AutoMatchLanguage): string {
-  return new Intl.NumberFormat(languageLocales[language], {
+function formatEur(amount: number): string {
+  return new Intl.NumberFormat(AUTO_MATCH_LOCALE, {
     style: 'currency',
     currency: 'EUR',
     maximumFractionDigits: 0,
@@ -237,12 +226,10 @@ function formatEur(amount: number, language: AutoMatchLanguage): string {
 }
 
 function fallbackTemplate(props: Record<string, unknown>): string {
-  const language: AutoMatchLanguage =
-    props.language === 'sq' || props.language === 'sr' ? props.language : 'en';
-  const copy = AUTO_MATCH_COPY[language];
+  const copy = AUTO_MATCH_COPY;
   const lines = [
     AUTO_MATCH_DEMO_LABEL,
-    `${AUTO_MATCH_DEALERSHIP_NAME} · ${copy.listingsChecked} ${formatAutoMatchListingDate(language)}`,
+    `${AUTO_MATCH_DEALERSHIP_NAME} · ${copy.listingsChecked} ${formatAutoMatchListingDate()}`,
     typeof props.headline === 'string' ? `# ${props.headline}` : '',
     typeof props.message === 'string' ? props.message : '',
   ].filter(Boolean);
@@ -262,11 +249,11 @@ function fallbackTemplate(props: Record<string, unknown>): string {
       const owners = car.owners === 'unknown' ? copy.unknown : String(car.owners);
       lines.push(
         `${car.make} ${car.model} (${car.year}) — ${car.body === 'suv' ? copy.suv : copy.sedan}, ${copy.diesel}; ` +
-          `${copy.price}: ${formatEur(car.priceEur, language)}; ${copy.odometer}: ${car.odometerKm.toLocaleString(languageLocales[language])} km; ` +
+          `${copy.price}: ${formatEur(car.priceEur)}; ${copy.odometer}: ${car.odometerKm.toLocaleString(AUTO_MATCH_LOCALE)} km; ` +
           `${copy.power}: ${car.powerHp} hp; ${copy.fuelUse}: ${car.fuelLPer100} L/100 km; ` +
           `${copy.serviceHistory}: ${history}; ${copy.owners}: ${owners}; ` +
-          `${copy.annualFuelCost}: ${formatEur(annual, language)}${annual === lowestAnnual ? ` (${copy.lowestAnnualFuelCost})` : ''}; ` +
-          `${copy.totalCost.replace('{years}', String(ownershipYears))}: ${formatEur(total, language)}${total === lowestTotal ? ` (${copy.lowestTotalCost})` : ''}.`,
+          `${copy.annualFuelCost}: ${formatEur(annual)}${annual === lowestAnnual ? ` (${copy.lowestAnnualFuelCost})` : ''}; ` +
+          `${copy.totalCost.replace('{years}', String(ownershipYears))}: ${formatEur(total)}${total === lowestTotal ? ` (${copy.lowestTotalCost})` : ''}.`,
       );
     }
     if (props.carIds.length === 0) lines.push(copy.emptyComparison);
@@ -298,24 +285,18 @@ const actionItem: Record<string, PropSpec> = {
 export const AUTOMATCH: ComponentContract = {
   component: 'AutoMatch',
   purpose:
-    'AutoMatch’s single persistent response and comparison card for a fictional Kosovo demo. Use the shopper’s language. The fixed author/dealership disclosure and sample date remain visible on every answer. Use only the supplied six-car catalogue; never invent an availability, listing URL, phone number, contact or confirmed transaction. The card calculates costs in code and validates agent-issued actions before changing its bound state. Reuse surfaceId automatch-main throughout this shopping conversation.',
+    'AutoMatch’s single persistent response and comparison card for a fictional Kosovo demo. Always write in English. The fixed author/dealership disclosure and sample date remain visible on every answer. Use only the supplied six-car catalogue; never invent an availability, listing URL, phone number, contact or confirmed transaction. The card calculates costs in code and validates agent-issued actions before changing its bound state. Reuse surfaceId automatch-main throughout this shopping conversation.',
   props: {
     headline: {
       type: 'string',
-      description: 'Optional response-specific heading in the shopper’s language; omit for narrow follow-ups that read better without one.',
+      description: 'Optional response-specific heading in English; omit for narrow follow-ups that read better without one.',
       stream: 'grow',
     },
     message: {
       type: 'string',
       required: true,
-      description: 'The assistant’s natural-language response in the shopper’s language. On the first arrival, include the exact fixed demo disclosure in this text as well as its banner.',
+      description: 'The assistant’s natural-language response, always in English. On the first arrival, include the exact fixed demo disclosure in this text as well as its banner.',
       stream: 'grow',
-    },
-    language: {
-      type: 'string',
-      required: true,
-      enum: ['sq', 'en', 'sr'],
-      description: 'Shopper language for the UI: sq (Albanian), en (English), or sr (Serbian Latin).',
     },
     mode: {
       type: 'string',
