@@ -138,8 +138,10 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const actionNotice = str(api?.getValue('/comparison/actionNotice'));
   const rawTestDrives = api?.getValue('/comparison/testDriveResults');
   const testDrives = Array.isArray(rawTestDrives) ? rawTestDrives.filter((id): id is string => typeof id === 'string' && KNOWN.has(id)) : [];
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  // Text of the number box being edited. Every other box, and this one after focus leaves, shows the stored value.
+  const [draft, setDraft] = useState<{ kind: Kind; raw: string; error: string } | null>(null);
+  const fieldText = (kind: Kind): string => draft?.kind === kind ? draft.raw : String(settings[kind]);
+  const errorFor = (kind: Kind): string => draft?.kind === kind ? draft.error : '';
 
   // Visitor edits reach the server shortly after they stop. Sending a message syncs too (SurfaceRenderer).
   const apiRef = useRef(api);
@@ -246,20 +248,16 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
     });
   }, [api, active, isHistory, actionKey, initialKey]);
 
-  const updateSetting = (kind: Kind, raw: string) => {
-    setDrafts((old) => ({ ...old, [kind]: raw }));
+  /** Stores a valid value and returns ''. Leaves the stored value alone and returns the problem otherwise. */
+  const updateSetting = (kind: Kind, raw: string): string => {
     const value = raw === '' ? Number.NaN : Number(raw);
     const valid = Number.isFinite(value) && (kind === 'annualKm' ? Number.isInteger(value) && value >= 0 && value <= 100000
       : kind === 'fuelPriceEur' ? value >= 0 && value <= 20 && Math.abs(value * 100 - Math.round(value * 100)) < 1e-8
       : Number.isInteger(value) && value >= 1 && value <= 5);
     if (!valid) {
-      const error = kind === 'annualKm' ? copy.annualKmError : kind === 'fuelPriceEur' ? copy.fuelPriceError : copy.ownershipYearsError;
-      setErrors((old) => ({ ...old, [kind]: error }));
-      if (api) stageFieldDraft(api, { id: kind, label: labelFor(kind, copy), instruction: copy.changed, context: { component: 'AutoMatch', field: kind }, fields: [{ id: kind, label: labelFor(kind, copy), value: raw, kind: 'number' }] });
-      return;
+      return kind === 'annualKm' ? copy.annualKmError : kind === 'fuelPriceEur' ? copy.fuelPriceError : copy.ownershipYearsError;
     }
-    setErrors((old) => ({ ...old, [kind]: '' }));
-    if (!api) return;
+    if (!api) return '';
     const before: Settings = { carIds: safeIds(api.getValue('/comparison/carIds') ?? incomingIds),
       annualKm: numberOr(api.getValue('/comparison/annualKm'), annualProp), fuelPriceEur: numberOr(api.getValue('/comparison/fuelPriceEur'), fuelProp),
       ownershipYears: numberOr(api.getValue('/comparison/ownershipYears'), yearsProp) };
@@ -271,6 +269,15 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
       syncSoon();
     }
     stageFieldDraft(api, { id: kind, label: labelFor(kind, copy), instruction: copy.changed, context: { component: 'AutoMatch', field: kind }, fields: [{ id: kind, label: labelFor(kind, copy), path: pathFor[kind], kind: 'number' }] });
+    return '';
+  };
+  const editNumber = (kind: Kind, input: HTMLInputElement) => {
+    const error = updateSetting(kind, input.value);
+    setDraft(document.activeElement === input ? { kind, raw: input.value, error } : null);
+  };
+  const endEdit = () => {
+    setDraft(null);
+    syncNow();
   };
 
   const formatSetting = (kind: Kind, value: number) => kind === 'annualKm' ? `${fmtNumber.format(value)} ${copy.annualKmUnit}`
@@ -307,19 +314,19 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
               <input id="automatch-km-range" name="annualKmRange" type="range" min="0" max="100000" step="500" value={settings.annualKm} aria-describedby="automatch-km-help" disabled={!api}
                 onChange={(e) => updateSetting('annualKm', e.target.value)} onBlur={syncNow} className="accent-primary" />
               <label htmlFor="automatch-km-number" className="sr-only">{copy.annualKm} ({copy.annualKmUnit})</label>
-              <input id="automatch-km-number" name="annualKm" type="number" min="0" max="100000" step="1" value={drafts.annualKm ?? String(settings.annualKm)} aria-invalid={Boolean(errors.annualKm)} aria-describedby="automatch-km-help automatch-km-error" disabled={!api}
-                onChange={(e) => updateSetting('annualKm', e.target.value)} onBlur={syncNow} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
-              <span id="automatch-km-help" className="text-sm text-muted-foreground">{copy.annualKmHelp}</span><span id="automatch-km-error" aria-live="polite" className="text-sm text-destructive">{errors.annualKm}</span>
+              <input id="automatch-km-number" name="annualKm" type="number" min="0" max="100000" step="1" value={fieldText('annualKm')} aria-invalid={Boolean(errorFor('annualKm'))} aria-describedby="automatch-km-help automatch-km-error" disabled={!api}
+                onChange={(e) => editNumber('annualKm', e.target)} onBlur={endEdit} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
+              <span id="automatch-km-help" className="text-sm text-muted-foreground">{copy.annualKmHelp}</span><span id="automatch-km-error" aria-live="polite" className="text-sm text-destructive">{errorFor('annualKm')}</span>
             </div>
             <div className="flex flex-col gap-2 text-base font-medium"><label htmlFor="automatch-fuel-price">{copy.fuelPrice}</label>
-              <input id="automatch-fuel-price" name="fuelPriceEur" type="number" min="0" max="20" step="0.01" value={drafts.fuelPriceEur ?? String(settings.fuelPriceEur)} aria-label={`${copy.fuelPrice} (${copy.fuelPriceUnit})`} aria-invalid={Boolean(errors.fuelPriceEur)} aria-describedby="automatch-fuel-help automatch-fuel-error" disabled={!api}
-                onChange={(e) => updateSetting('fuelPriceEur', e.target.value)} onBlur={syncNow} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
-              <span id="automatch-fuel-help" className="text-sm text-muted-foreground">{copy.fuelPriceHelp}</span><span id="automatch-fuel-error" aria-live="polite" className="text-sm text-destructive">{errors.fuelPriceEur}</span>
+              <input id="automatch-fuel-price" name="fuelPriceEur" type="number" min="0" max="20" step="0.01" value={fieldText('fuelPriceEur')} aria-label={`${copy.fuelPrice} (${copy.fuelPriceUnit})`} aria-invalid={Boolean(errorFor('fuelPriceEur'))} aria-describedby="automatch-fuel-help automatch-fuel-error" disabled={!api}
+                onChange={(e) => editNumber('fuelPriceEur', e.target)} onBlur={endEdit} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
+              <span id="automatch-fuel-help" className="text-sm text-muted-foreground">{copy.fuelPriceHelp}</span><span id="automatch-fuel-error" aria-live="polite" className="text-sm text-destructive">{errorFor('fuelPriceEur')}</span>
             </div>
             <div className="flex flex-col gap-2 text-base font-medium"><label htmlFor="automatch-ownership-years">{copy.ownershipYears}</label>
-              <input id="automatch-ownership-years" name="ownershipYears" type="number" min="1" max="5" step="1" value={drafts.ownershipYears ?? String(settings.ownershipYears)} aria-label={`${copy.ownershipYears} (${copy.ownershipYearsUnit})`} aria-invalid={Boolean(errors.ownershipYears)} aria-describedby="automatch-years-help automatch-years-error" disabled={!api}
-                onChange={(e) => updateSetting('ownershipYears', e.target.value)} onBlur={syncNow} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
-              <span id="automatch-years-help" className="text-sm text-muted-foreground">{copy.ownershipYearsHelp}</span><span id="automatch-years-error" aria-live="polite" className="text-sm text-destructive">{errors.ownershipYears}</span>
+              <input id="automatch-ownership-years" name="ownershipYears" type="number" min="1" max="5" step="1" value={fieldText('ownershipYears')} aria-label={`${copy.ownershipYears} (${copy.ownershipYearsUnit})`} aria-invalid={Boolean(errorFor('ownershipYears'))} aria-describedby="automatch-years-help automatch-years-error" disabled={!api}
+                onChange={(e) => editNumber('ownershipYears', e.target)} onBlur={endEdit} className="w-full rounded-md border border-input bg-background px-3 py-2 text-base" />
+              <span id="automatch-years-help" className="text-sm text-muted-foreground">{copy.ownershipYearsHelp}</span><span id="automatch-years-error" aria-live="polite" className="text-sm text-destructive">{errorFor('ownershipYears')}</span>
             </div>
           </div>
           {changes.length ? <aside role="status" aria-live="polite" className="space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-base">
