@@ -56,6 +56,12 @@ function whenAccepted(root: HTMLElement | null, run: () => void): () => void {
   observer.observe(owner, { attributes: true, attributeFilter: ['data-surface-preview'] });
   return () => observer.disconnect();
 }
+/** Short stable key. It is stored in the UI state the agent reads, which has a size limit. */
+function shortHash(input: string): string {
+  let hash = 5381;
+  for (let i = 0; i < input.length; i++) hash = ((hash << 5) + hash + input.charCodeAt(i)) | 0;
+  return (hash >>> 0).toString(36);
+}
 function nameOf(carId: string | undefined): string {
   const car = getAutoMatchCar(carId);
   return car ? `${car.make} ${car.model}` : '';
@@ -109,10 +115,14 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const yearsProp = numberOr(node.props.ownershipYears, 3);
   const criteria = node.props.criteria && typeof node.props.criteria === 'object' && !Array.isArray(node.props.criteria)
     ? node.props.criteria as Record<string, unknown> : {};
-  const criteriaKey = JSON.stringify(criteria);
   const actionList = Array.isArray(node.props.actions) ? node.props.actions : [];
-  const actionKey = JSON.stringify(actionList);
   const initialKey = `${incomingIds.join(',')}|${annualProp}|${fuelProp}|${yearsProp}`;
+  // Identifies this agent update, not just its actions: the same action can be asked for again later.
+  const actionKey = actionList.length
+    ? shortHash(JSON.stringify([actionList, criteria, initialKey, str(node.props.headline), str(node.props.message)]))
+    : '';
+  // contentId is set only when an earlier turn is being viewed. Its actions must not run on the live comparison.
+  const isHistory = Boolean(api?.contentId);
   const storedIds = api?.getValue('/comparison/carIds');
   const active = node.props.mode === 'comparison' || Array.isArray(storedIds);
   const settings: Settings = {
@@ -131,17 +141,17 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (!api || !active) return;
+    if (!api || !active || isHistory) return;
     return whenAccepted(rootRef.current, () => {
       if (api.getValue('/comparison/carIds') === undefined) api.setValue('/comparison/carIds', incomingIds);
       if (api.getValue('/comparison/annualKm') === undefined) api.setValue('/comparison/annualKm', annualProp);
       if (api.getValue('/comparison/fuelPriceEur') === undefined) api.setValue('/comparison/fuelPriceEur', fuelProp);
       if (api.getValue('/comparison/ownershipYears') === undefined) api.setValue('/comparison/ownershipYears', yearsProp);
     });
-  }, [api, active, initialKey]);
+  }, [api, active, isHistory, initialKey]);
 
   useEffect(() => {
-    if (!api || !active) return;
+    if (!api || !active || isHistory) return;
     return whenAccepted(rootRef.current, () => {
       const previousKey = str(api.getValue('/comparison/actionFingerprint'));
       if (!actionList.length) {
@@ -213,7 +223,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
       api.setValue('/comparison/actionNotice', notice);
       api.setValue('/comparison/testDriveResults', nextTestDrives);
     });
-  }, [api, active, actionKey, criteriaKey, initialKey]);
+  }, [api, active, isHistory, actionKey, initialKey]);
 
   const updateSetting = (kind: Kind, raw: string) => {
     setDrafts((old) => ({ ...old, [kind]: raw }));
@@ -236,7 +246,6 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
       const after = { ...before, [kind]: value };
       api.setValue(pathFor[kind], value);
       api.setValue('/comparison/lastChanges', [{ kind, from: before[kind], to: value, costs: makeCosts(before.carIds, before, after) }]);
-      api.setValue('/comparison/actionFingerprint', '');
       api.setValue('/comparison/actionNotice', '');
     }
     stageFieldDraft(api, { id: kind, label: labelFor(kind, copy), instruction: copy.changed, context: { component: 'AutoMatch', field: kind }, fields: [{ id: kind, label: labelFor(kind, copy), path: pathFor[kind], kind: 'number' }] });
