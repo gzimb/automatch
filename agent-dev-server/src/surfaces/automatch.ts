@@ -5,12 +5,17 @@ import {
   AUTO_MATCH_COPY,
   AUTO_MATCH_DEALERSHIP_NAME,
   AUTO_MATCH_DEMO_LABEL,
+  AUTO_MATCH_KM_MAX,
+  AUTO_MATCH_KM_MIN,
   AUTO_MATCH_LOCALE,
   AUTO_MATCH_TEST_DRIVE_NOTICE,
-  calculateAnnualFuelCost,
-  calculateTotalCost,
+  analyseAutoMatchDistance,
+  fillAutoMatchCopy,
   formatAutoMatchListingDate,
   getAutoMatchCar,
+  rankAutoMatchCars,
+  roundAutoMatchKm,
+  type AutoMatchCar,
 } from '../../../shared/automatch.ts';
 
 const catalogIds = new Set(AUTO_MATCH_CATALOG.map((car) => car.id));
@@ -67,10 +72,10 @@ function validateActions(value: unknown[]): string[] {
         if (
           typeof action.km !== 'number' ||
           !Number.isInteger(action.km) ||
-          action.km < 0 ||
-          action.km > 100000
+          action.km < AUTO_MATCH_KM_MIN ||
+          action.km > AUTO_MATCH_KM_MAX
         ) {
-          problems.push(`${prefix} km must be a whole number from 0 to 100000.`);
+          problems.push(`${prefix} km must be a whole number from ${AUTO_MATCH_KM_MIN} to ${AUTO_MATCH_KM_MAX}. Use the nearest limit and tell the shopper you did.`);
         }
         break;
       case 'setFuelPrice':
@@ -138,10 +143,10 @@ function validateProps(props: Record<string, unknown>): string[] {
   if (
     typeof props.annualKm !== 'number' ||
     !Number.isInteger(props.annualKm) ||
-    props.annualKm < 0 ||
-    props.annualKm > 100000
+    props.annualKm < AUTO_MATCH_KM_MIN ||
+    props.annualKm > AUTO_MATCH_KM_MAX
   ) {
-    problems.push('annualKm must be a whole number from 0 to 100000.');
+    problems.push(`annualKm must be a whole number from ${AUTO_MATCH_KM_MIN} to ${AUTO_MATCH_KM_MAX}. Use the nearest limit and tell the shopper you did.`);
   }
   if (
     typeof props.fuelPriceEur !== 'number' ||
@@ -238,25 +243,32 @@ function fallbackTemplate(props: Record<string, unknown>): string {
     const annualKm = typeof props.annualKm === 'number' ? props.annualKm : 15000;
     const fuelPriceEur = typeof props.fuelPriceEur === 'number' ? props.fuelPriceEur : 1.5;
     const ownershipYears = typeof props.ownershipYears === 'number' ? props.ownershipYears : 3;
-    const cars = props.carIds.flatMap((id) => {
-      const car = getAutoMatchCar(id);
-      return car ? [{ car, annual: calculateAnnualFuelCost(car, annualKm, fuelPriceEur), total: calculateTotalCost(car, annualKm, fuelPriceEur, ownershipYears) }] : [];
-    });
-    const lowestAnnual = cars.length ? Math.min(...cars.map((item) => item.annual)) : -1;
-    const lowestTotal = cars.length ? Math.min(...cars.map((item) => item.total)) : -1;
-    for (const { car, annual, total } of cars) {
+    const years = ownershipYears === 1 ? copy.oneYear : fillAutoMatchCopy(copy.manyYears, { n: ownershipYears });
+    const cars = props.carIds.map(getAutoMatchCar).filter((car): car is AutoMatchCar => Boolean(car));
+    const ranking = rankAutoMatchCars(cars, annualKm, fuelPriceEur, ownershipYears);
+    const km = annualKm.toLocaleString(AUTO_MATCH_LOCALE);
+    if (ranking.length) lines.push(fillAutoMatchCopy(copy.costsLeast, { car: ranking[0].car.shortName, km }));
+    ranking.forEach(({ car, annualFuel, total }, index) => {
       const history = car.serviceHistory === 'unknown' ? copy.unknown : car.serviceHistory === 'full' ? copy.fullHistory : copy.partialHistory;
-      const owners = car.owners === 'unknown' ? copy.unknown : String(car.owners);
       lines.push(
-        `${car.make} ${car.model} (${car.year}) — ${car.body === 'suv' ? copy.suv : copy.sedan}, ${copy.diesel}; ` +
-          `${copy.price}: ${formatEur(car.priceEur)}; ${copy.odometer}: ${car.odometerKm.toLocaleString(AUTO_MATCH_LOCALE)} km; ` +
-          `${copy.power}: ${car.powerHp} hp; ${copy.fuelUse}: ${car.fuelLPer100} L/100 km; ` +
-          `${copy.serviceHistory}: ${history}; ${copy.owners}: ${owners}; ` +
-          `${copy.annualFuelCost}: ${formatEur(annual)}${annual === lowestAnnual ? ` (${copy.lowestAnnualFuelCost})` : ''}; ` +
-          `${copy.totalCost.replace('{years}', String(ownershipYears))}: ${formatEur(total)}${total === lowestTotal ? ` (${copy.lowestTotalCost})` : ''}.`,
+        `${index === 0 ? `${copy.lowestTotalCost}: ` : ''}${car.make} ${car.model} (${car.year}): ${formatEur(total)} = ` +
+          `${fillAutoMatchCopy(copy.breakdown, { price: formatEur(car.priceEur), fuel: formatEur(annualFuel), years })}` +
+          `${index > 0 ? ` (+${formatEur(total - ranking[0].total)})` : ''}. ` +
+          `${copy.odometer}: ${car.odometerKm.toLocaleString(AUTO_MATCH_LOCALE)} km; ${copy.power}: ${car.powerHp} hp; ` +
+          `${copy.fuelUse}: ${car.fuelLPer100} L/100 km; ${copy.serviceHistory}: ${history}.`,
       );
+    });
+    const { crossovers, zones } = analyseAutoMatchDistance(cars, fuelPriceEur, ownershipYears);
+    const short = (id: string) => getAutoMatchCar(id)?.shortName ?? id;
+    for (const c of crossovers) {
+      lines.push(`${fillAutoMatchCopy(copy.overtakes, { car: short(c.overtakerId) })} the ${short(c.overtakenId)} at ~${roundAutoMatchKm(c.km).toLocaleString(AUTO_MATCH_LOCALE)} km a year.`);
+    }
+    if (zones.length > 1) {
+      lines.push(`${copy.cheapestByDistance}: ` + zones.map((z) =>
+        `${short(z.carId)} ${roundAutoMatchKm(z.fromKm).toLocaleString(AUTO_MATCH_LOCALE)}–${roundAutoMatchKm(z.toKm).toLocaleString(AUTO_MATCH_LOCALE)} km`).join('; ') + '.');
     }
     if (props.carIds.length === 0) lines.push(copy.emptyComparison);
+    else lines.push(copy.footnote);
     if (Array.isArray(props.actions) && props.actions.some((action) => isRecord(action) && action.type === 'requestTestDrive')) {
       lines.push(AUTO_MATCH_TEST_DRIVE_NOTICE);
     }
@@ -271,7 +283,7 @@ const actionItem: Record<string, PropSpec> = {
     enum: ['setAnnualKm', 'setFuelPrice', 'setOwnershipYears', 'replaceCar', 'addCar', 'removeCar', 'requestTestDrive'],
     description: 'One supported operation name; use only the matching value field.',
   },
-  km: { type: 'number', description: 'Annual kilometres for setAnnualKm.' },
+  km: { type: 'number', description: 'Annual kilometres for setAnnualKm: a whole number from 5000 to 60000.' },
   eur: { type: 'number', description: 'Fuel price in euros per litre for setFuelPrice.' },
   years: { type: 'number', description: 'Ownership years (1–5) for setOwnershipYears.' },
   slot: { type: 'number', description: 'Zero-based comparison slot (0–2) for replaceCar. An empty slot adds the car after the current ones.' },
@@ -284,7 +296,7 @@ const actionItem: Record<string, PropSpec> = {
 export const AUTOMATCH: ComponentContract = {
   component: 'AutoMatch',
   purpose:
-    'AutoMatch’s single persistent response and comparison card for a fictional Kosovo demo. Always write in English. The fixed author/dealership disclosure and sample date remain visible on every answer. Use only the supplied six-car catalogue; never invent an availability, listing URL, phone number, contact or confirmed transaction. The card calculates costs in code and validates agent-issued actions before changing its bound state. Reuse surfaceId automatch-main throughout this shopping conversation.',
+    'AutoMatch’s single persistent response and comparison card for a fictional Kosovo demo. Always write in English. The fixed author/dealership disclosure and sample date remain visible on every answer. Use only the supplied six-car catalogue; never invent an availability, listing URL, phone number, contact or confirmed transaction. The card calculates costs in code, publishes them with every crossover distance and the cheapest car by distance in /comparison/summary, and validates agent-issued actions before changing its bound state. Quote that summary instead of doing arithmetic. Reuse surfaceId automatch-main throughout this shopping conversation.',
   props: {
     headline: {
       type: 'string',
@@ -312,7 +324,7 @@ export const AUTOMATCH: ComponentContract = {
     annualKm: {
       type: 'number',
       required: true,
-      description: 'Current annual kilometres from UI state, or the 15000 default. Must be a whole number from 0 to 100000.',
+      description: 'Current annual kilometres from UI state, or the 15000 default. A whole number from 5000 to 60000; if the shopper names a distance outside it, use the nearest limit and say so.',
     },
     fuelPriceEur: {
       type: 'number',
@@ -343,7 +355,7 @@ export const AUTOMATCH: ComponentContract = {
       type: 'array',
       items: actionItem,
       description:
-        'Optional ordered operations for the existing card only. Allowed shapes are setAnnualKm {km}, setFuelPrice {eur}, setOwnershipYears {years}, replaceCar {slot, carId}, addCar {carId}, removeCar {carId}, and requestTestDrive {carId}. Send no other operation or extra fields. The UI validates all values; a requestTestDrive only displays the fixed demo notice and never contacts a calendar.',
+        'Optional ordered operations for the existing card only. Allowed shapes are setAnnualKm {km} (5000–60000), setFuelPrice {eur}, setOwnershipYears {years}, replaceCar {slot, carId}, addCar {carId}, removeCar {carId}, and requestTestDrive {carId}. Send no other operation or extra fields. The UI validates all values; a requestTestDrive only displays the fixed demo notice and never contacts a calendar.',
     },
   },
   publishes: {
@@ -355,6 +367,7 @@ export const AUTOMATCH: ComponentContract = {
     '/comparison/lastChanges': { valueType: 'object' },
     '/comparison/actionNotice': { valueType: 'string' },
     '/comparison/testDriveResults': { valueType: 'object' },
+    '/comparison/summary': { valueType: 'object' },
   },
   actions: {
     request_service_records: {
