@@ -16,7 +16,9 @@ import {
   canRaceAutoMatch,
   getAutoMatchCar,
   getAutoMatchRaceCar,
+  matchesAutoMatchCriteria,
   moreAutoMatchCars,
+  pickAutoMatchCars,
   rankAutoMatchCars,
   roundAutoMatchKm,
   readAutoMatchCriteria,
@@ -32,6 +34,7 @@ const actionKeys: Record<string, string[]> = {
   setAnnualKm: ['type', 'km'],
   setFuelPrice: ['type', 'eur'],
   setOwnershipYears: ['type', 'years'],
+  setFilters: ['type'],
   replaceCar: ['type', 'slot', 'carId'],
   addCar: ['type', 'carId'],
   removeCar: ['type', 'carId'],
@@ -137,6 +140,26 @@ function validateActions(value: unknown[]): string[] {
   return problems;
 }
 
+/** The reply is written before the card is drawn, so the cars it names must be the ones the card will show. */
+function searchProblems(props: Record<string, unknown>): string[] {
+  const shown = Array.isArray(props.carIds) ? props.carIds : [];
+  const types = Array.isArray(props.actions) ? props.actions.map((action) => isRecord(action) ? action.type : '') : [];
+  const criteria = readAutoMatchCriteria(props.criteria);
+  const picked = pickAutoMatchCars(criteria);
+  const ids = picked.map((car) => car.id);
+  if (!types.includes('setFilters')) {
+    // Swapping single cars keeps the search, and with no match the card keeps the cars it has.
+    if (types.some((type) => type === 'replaceCar' || type === 'addCar' || type === 'removeCar' || type === 'requestTestDrive')) return [];
+    if (!ids.length || shown.every((id) => { const car = getAutoMatchCar(id); return !car || matchesAutoMatchCriteria(car, criteria); })) return [];
+    return [`The cars in carIds do not fit criteria. Add the action {"type":"setFilters"} and send carIds ${JSON.stringify(ids)}.`];
+  }
+  if (!ids.length) return ['No comparable car fits these criteria. Leave out setFilters, keep the current carIds, say plainly that nothing fits and ask what to relax.'];
+  // Actions after setFilters may change the selection on purpose.
+  if (types.some((type) => type === 'replaceCar' || type === 'addCar' || type === 'removeCar')) return [];
+  if (shown.length === ids.length && ids.every((id) => shown.includes(id))) return [];
+  return [`With setFilters the card shows ${picked.map((car) => `${autoMatchCarName(car)} (${car.id}, €${car.priceEur})`).join('; ')}. Send carIds ${JSON.stringify(ids)} and name only these cars in message.`];
+}
+
 function validateProps(props: Record<string, unknown>): string[] {
   const problems: string[] = [];
   if (typeof props.message !== 'string' || props.message.trim().length === 0) {
@@ -193,6 +216,14 @@ function validateProps(props: Record<string, unknown>): string[] {
       problems.push('criteria.budgetEur must be a non-negative number.');
     }
     if (
+      props.criteria.minimumPriceEur !== undefined &&
+      (typeof props.criteria.minimumPriceEur !== 'number' ||
+        !Number.isFinite(props.criteria.minimumPriceEur) ||
+        props.criteria.minimumPriceEur < 0)
+    ) {
+      problems.push('criteria.minimumPriceEur must be a non-negative number.');
+    }
+    if (
       props.criteria.minimumYear !== undefined &&
       (typeof props.criteria.minimumYear !== 'number' ||
         !Number.isInteger(props.criteria.minimumYear) ||
@@ -218,6 +249,7 @@ function validateProps(props: Record<string, unknown>): string[] {
     if (!Array.isArray(props.actions)) problems.push('actions must be an array.');
     else problems.push(...validateActions(props.actions));
   }
+  if (problems.length === 0) problems.push(...searchProblems(props));
   return problems;
 }
 
@@ -312,7 +344,7 @@ function fallbackTemplate(props: Record<string, unknown>): string {
 const actionItem: Record<string, PropSpec> = {
   type: {
     type: 'string',
-    enum: ['setAnnualKm', 'setFuelPrice', 'setOwnershipYears', 'replaceCar', 'addCar', 'removeCar', 'requestTestDrive'],
+    enum: ['setAnnualKm', 'setFuelPrice', 'setOwnershipYears', 'setFilters', 'replaceCar', 'addCar', 'removeCar', 'requestTestDrive'],
     description: 'One supported operation name; use only the matching value field.',
   },
   km: { type: 'number', description: 'Annual kilometres for setAnnualKm: a whole number from 5000 to 60000.' },
@@ -351,7 +383,7 @@ export const AUTOMATCH: ComponentContract = {
       type: 'array',
       required: true,
       items: { type: 'string', description: 'Exact catalogue car id.' },
-      description: 'Current selection of zero to three unique catalogue ids with a known fuel figure, in comparison-column order. Use [] during intake and when no cars remain. This only sets the first comparison; afterwards change cars with addCar, replaceCar or removeCar actions.',
+      description: 'Current selection of zero to three unique catalogue ids with a known fuel figure, in comparison-column order. Use [] during intake and when no cars remain. With setFilters, send the cars it will show: the up to three lowest-priced catalogue cars with a known fuel figure that fit criteria. Without an action, a new list alone changes nothing.',
     },
     annualKm: {
       type: 'number',
@@ -373,6 +405,7 @@ export const AUTOMATCH: ComponentContract = {
       required: true,
       items: {
         budgetEur: { type: 'number', description: 'Current stated maximum budget in euros, when known.' },
+        minimumPriceEur: { type: 'number', description: 'Lowest price in euros, only when the shopper gives a price range.' },
         makes: { type: 'array', items: { type: 'string', description: 'A brand exactly as in the catalogue, e.g. Mercedes-Benz.' }, description: 'Brands the shopper wants, when known.' },
         fuelType: { type: 'string', description: 'Fuel the shopper wants, when known. Every catalogue car is diesel.' },
         bodyType: { type: 'string', description: 'Current stated body style, when known: sedan, suv or hatchback.' },
@@ -389,7 +422,7 @@ export const AUTOMATCH: ComponentContract = {
       type: 'array',
       items: actionItem,
       description:
-        'Optional ordered operations for the existing card only. Allowed shapes are setAnnualKm {km} (5000–60000), setFuelPrice {eur}, setOwnershipYears {years}, replaceCar {slot, carId}, addCar {carId}, removeCar {carId}, and requestTestDrive {carId}. Send no other operation or extra fields. The UI validates all values; a requestTestDrive only displays the fixed demo notice and never contacts a calendar.',
+        'Optional ordered operations for the existing card only. Allowed shapes are setAnnualKm {km} (5000–60000), setFuelPrice {eur}, setOwnershipYears {years}, setFilters (no fields: shows the cars that fit criteria; send it whenever brand, budget, body type, fuel or year changes), replaceCar {slot, carId}, addCar {carId}, removeCar {carId}, and requestTestDrive {carId}. Send no other operation or extra fields. The UI validates all values; a requestTestDrive only displays the fixed demo notice and never contacts a calendar.',
     },
   },
   publishes: {

@@ -32,6 +32,7 @@ import {
   getAutoMatchRaceCar,
   matchesAutoMatchCriteria,
   moreAutoMatchCars,
+  pickAutoMatchCars,
   rankAutoMatchCars,
   readAutoMatchCriteria,
   roundAutoMatchKm,
@@ -42,7 +43,7 @@ import {
 } from '../../../../../shared/automatch.ts';
 
 type Kind = 'annualKm' | 'fuelPriceEur' | 'ownershipYears';
-type Change = { kind: Kind | 'replaceCar' | 'addCar' | 'removeCar'; from?: number; to?: number; carId?: string; fromCarId?: string; toCarId?: string };
+type Change = { kind: Kind | 'setFilters' | 'replaceCar' | 'addCar' | 'removeCar'; fromIds?: string[]; toIds?: string[]; from?: number; to?: number; carId?: string; fromCarId?: string; toCarId?: string };
 type Settings = { carIds: string[]; annualKm: number; fuelPriceEur: number; ownershipYears: number };
 type Action = Record<string, unknown>;
 const copy = AUTO_MATCH_COPY;
@@ -114,6 +115,7 @@ function validAction(action: unknown): action is Action {
     case 'setAnnualKm': return valid(['type', 'km']) && typeof a.km === 'number' && Number.isInteger(a.km) && a.km >= AUTO_MATCH_KM_MIN && a.km <= AUTO_MATCH_KM_MAX;
     case 'setFuelPrice': return valid(['type', 'eur']) && typeof a.eur === 'number' && a.eur >= 0 && a.eur <= 20 && Math.abs(a.eur * 100 - Math.round(a.eur * 100)) < 1e-8;
     case 'setOwnershipYears': return valid(['type', 'years']) && typeof a.years === 'number' && Number.isInteger(a.years) && a.years >= AUTO_MATCH_YEARS_MIN && a.years <= AUTO_MATCH_YEARS_MAX;
+    case 'setFilters': return valid(['type']);
     case 'replaceCar': return valid(['type', 'slot', 'carId']) && typeof a.slot === 'number' && Number.isInteger(a.slot) && a.slot >= 0 && a.slot < MAX_CARS && typeof a.carId === 'string' && KNOWN.has(a.carId);
     case 'addCar': case 'removeCar': case 'requestTestDrive': return valid(['type', 'carId']) && typeof a.carId === 'string' && KNOWN.has(a.carId);
     default: return false;
@@ -126,6 +128,8 @@ function previousOf(settings: Settings, changes: Change[]): Settings | null {
   for (const change of [...changes].reverse()) {
     if (change.kind === 'annualKm' || change.kind === 'fuelPriceEur' || change.kind === 'ownershipYears') {
       if (typeof change.from === 'number') prev = { ...prev, [change.kind]: change.from };
+    } else if (change.kind === 'setFilters') {
+      prev.carIds = safeIds(change.fromIds);
     } else if (change.kind === 'replaceCar' && change.toCarId && change.fromCarId) {
       prev.carIds = prev.carIds.map((id) => id === change.toCarId ? change.fromCarId as string : id);
     } else if (change.kind === 'addCar') {
@@ -254,6 +258,16 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
           notice = '';
           continue;
         }
+        // A new search: the card picks the cars for the stated wishes itself, so the two cannot disagree.
+        if (a.type === 'setFilters') {
+          const picked = pickAutoMatchCars(criteria).map((car) => car.id);
+          if (!picked.length) { notice = 'noMatch'; continue; }
+          notice = '';
+          if (picked.length === next.carIds.length && picked.every((id) => next.carIds.includes(id))) continue;
+          nextChanges.push({ kind: 'setFilters', fromIds: next.carIds, toIds: picked });
+          next = { ...next, carIds: picked };
+          continue;
+        }
         // Replacing an empty slot is the same as adding a car: columns have no gaps.
         if (a.type === 'addCar' || (a.type === 'replaceCar' && Number(a.slot) >= next.carIds.length)) {
           const added = getAutoMatchCar(a.carId);
@@ -303,7 +317,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
       if (nextChanges.length) {
         // The first distance starts the race: there is no earlier result to cross out or go back to.
         const starts = distanceGiven && !chosen;
-        api.setValue('/comparison/lastChanges', (starts ? nextChanges.filter((c) => c.carId || c.toCarId) : nextChanges).slice(-5));
+        api.setValue('/comparison/lastChanges', (starts ? nextChanges.filter((c) => c.carId || c.toCarId || c.toIds) : nextChanges).slice(-5));
         setUndo((stack) => starts ? [] : [...stack, before].slice(-20));
       }
       api.setValue('/comparison/actionNotice', notice);
@@ -417,8 +431,9 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const ranking = rankAutoMatchCars(vehicles, settings.annualKm, settings.fuelPriceEur, settings.ownershipYears);
   /** The car a swap takes out: the one that costs most, or before a distance is chosen, the dearest to buy. */
   const lastPlaced = chosen ? ranking[ranking.length - 1]?.car : [...vehicles].sort((a, b) => b.priceEur - a.priceEur)[0];
-  const carChange = changes.filter((c) => c.kind === 'replaceCar' || c.kind === 'addCar' || c.kind === 'removeCar').map((c) =>
-    c.kind === 'replaceCar' ? fillAutoMatchCopy(copy.replaced, { to: nameOf(c.toCarId), from: nameOf(c.fromCarId) })
+  const carChange = changes.filter((c) => c.kind === 'setFilters' || c.kind === 'replaceCar' || c.kind === 'addCar' || c.kind === 'removeCar').map((c) =>
+    c.kind === 'setFilters' ? fillAutoMatchCopy(copy.nowComparing, { cars: safeIds(c.toIds).map(nameOf).join('; ') })
+      : c.kind === 'replaceCar' ? fillAutoMatchCopy(copy.replaced, { to: nameOf(c.toCarId), from: nameOf(c.fromCarId) })
       : fillAutoMatchCopy(c.kind === 'addCar' ? copy.added : copy.removed, { car: nameOf(c.carId) }));
   const noticeText = actionNotice === 'noMatch' ? copy.noMatchingCar : actionNotice === 'noFuel' ? copy.cannotCompare : actionNotice === 'full' ? copy.comparisonFull : actionNotice === 'missing' ? copy.missingCar : actionNotice === 'invalid' ? copy.invalidAction : '';
   const message = str(node.props.message);

@@ -43,6 +43,7 @@ export interface AutoMatchCriteria {
   fuelType?: string;
   bodyType?: string;
   budgetEur?: number;
+  minimumPriceEur?: number;
   minimumYear?: number;
 }
 
@@ -123,6 +124,9 @@ export interface AutoMatchCopy {
   whyTheseCars: string;
   germanPremium: string;
   upTo: string;
+  atLeast: string;
+  priceRange: string;
+  nowComparing: string;
   fromYear: string;
   oneMoreMatch: string;
   moreMatches: string;
@@ -218,6 +222,9 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   whyTheseCars: 'Why these cars: {criteria}.',
   germanPremium: 'German premium ({makes})',
   upTo: 'up to {amount}',
+  atLeast: '{amount} or more',
+  priceRange: '{from} to {to}',
+  nowComparing: 'Now comparing: {cars}.',
   fromYear: 'from {year}',
   oneMoreMatch: '1 more car matches',
   moreMatches: '{n} more cars match',
@@ -309,6 +316,7 @@ export function readAutoMatchCriteria(value: unknown): AutoMatchCriteria {
     ...(text(v.fuelType) ? { fuelType: text(v.fuelType) } : {}),
     ...(text(v.bodyType) ? { bodyType: text(v.bodyType) } : {}),
     ...(typeof v.budgetEur === 'number' ? { budgetEur: v.budgetEur } : {}),
+    ...(typeof v.minimumPriceEur === 'number' && v.minimumPriceEur > 0 ? { minimumPriceEur: v.minimumPriceEur } : {}),
     ...(typeof v.minimumYear === 'number' ? { minimumYear: v.minimumYear } : {}),
   };
 }
@@ -327,7 +335,17 @@ export function matchesAutoMatchCriteria(car: AutoMatchCar, c: AutoMatchCriteria
     !(c.fuelType && c.fuelType !== car.fuel) &&
     !(c.bodyType && c.bodyType !== car.body) &&
     !(c.budgetEur !== undefined && car.priceEur > c.budgetEur) &&
+    !(c.minimumPriceEur !== undefined && car.priceEur < c.minimumPriceEur) &&
     !(c.minimumYear !== undefined && car.year < c.minimumYear);
+}
+
+/**
+ * The cars a new search puts in the comparison: up to three that fit and can be compared by cost,
+ * lowest price first, then lowest mileage. The card and the server share this, so they always agree.
+ */
+export function pickAutoMatchCars(criteria: AutoMatchCriteria): AutoMatchRaceCar[] {
+  return AUTO_MATCH_CATALOG.filter(canRaceAutoMatch).filter((car) => matchesAutoMatchCriteria(car, criteria))
+    .sort((a, b) => a.priceEur - b.priceEur || a.odometerKm - b.odometerKm).slice(0, 3);
 }
 
 /** Matching cars that are not in the comparison, comparable ones first, then by price. Empty without any wish. */
@@ -350,7 +368,11 @@ export function whyTheseAutoMatchCars(criteria: AutoMatchCriteria, cars: readonl
   if (criteria.bodyType) parts.push(criteria.bodyType === 'suv' ? copy.suv : criteria.bodyType);
   if (criteria.fuelType) parts.push(criteria.fuelType);
   if (criteria.minimumYear !== undefined) parts.push(fillAutoMatchCopy(copy.fromYear, { year: criteria.minimumYear }));
-  if (criteria.budgetEur !== undefined) parts.push(fillAutoMatchCopy(copy.upTo, { amount: `€${criteria.budgetEur.toLocaleString(AUTO_MATCH_LOCALE)}` }));
+  const eur = (amount: number) => `€${amount.toLocaleString(AUTO_MATCH_LOCALE)}`;
+  const { minimumPriceEur: low, budgetEur: high } = criteria;
+  if (low !== undefined && high !== undefined) parts.push(fillAutoMatchCopy(copy.priceRange, { from: eur(low), to: eur(high) }));
+  else if (low !== undefined) parts.push(fillAutoMatchCopy(copy.atLeast, { amount: eur(low) }));
+  else if (high !== undefined) parts.push(fillAutoMatchCopy(copy.upTo, { amount: eur(high) }));
   return fillAutoMatchCopy(copy.whyTheseCars, { criteria: parts.join(', ') });
 }
 
