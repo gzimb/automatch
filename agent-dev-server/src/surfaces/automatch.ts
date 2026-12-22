@@ -17,6 +17,7 @@ import {
   getAutoMatchCar,
   getAutoMatchRaceCar,
   matchesAutoMatchCriteria,
+  matchingAutoMatchCars,
   moreAutoMatchCars,
   pickAutoMatchCars,
   rankAutoMatchCars,
@@ -140,24 +141,56 @@ function validateActions(value: unknown[]): string[] {
   return problems;
 }
 
-/** The reply is written before the card is drawn, so the cars it names must be the ones the card will show. */
+/** The criteria fields each kind of wish may set. */
+const wishFields: Record<string, string[]> = {
+  makes: ['makes'],
+  models: ['models', 'makes'],
+  bodyType: ['bodyType'],
+  budget: ['budgetEur', 'minimumPriceEur'],
+  year: ['minimumYear'],
+  fuelType: ['fuelType'],
+  all: ['fuelType'],
+};
+
+/**
+ * The reply is written before the card is drawn, so the search it describes must be the one the card will show:
+ * a brand or model starts a new search, and a wish that fits some car never leaves the old cars standing.
+ */
 function searchProblems(props: Record<string, unknown>): string[] {
+  const wishes = props.newWishes;
+  if (!Array.isArray(wishes) || wishes.some((wish) => typeof wish !== 'string' || !wishFields[wish])) {
+    return [`newWishes must list what the shopper’s latest message names, from ${Object.keys(wishFields).join(', ')}; use [] when it names none.`];
+  }
   const shown = Array.isArray(props.carIds) ? props.carIds : [];
   const types = Array.isArray(props.actions) ? props.actions.map((action) => isRecord(action) ? action.type : '') : [];
+  // Changing single cars keeps the search.
+  if (types.some((type) => type === 'replaceCar' || type === 'addCar' || type === 'removeCar' || type === 'requestTestDrive')) return [];
   const criteria = readAutoMatchCriteria(props.criteria);
+  const asked = new Set(wishes.flatMap((wish) => wishFields[wish as string]));
+  // Every catalogue car is diesel, so that wish never narrows a search.
+  const older = Object.entries(criteria).filter(([field, value]) => !asked.has(field) && !(field === 'fuelType' && value === 'diesel')).map(([field]) => field);
+  const fresh = readAutoMatchCriteria(Object.fromEntries(Object.entries(criteria).filter(([field]) => asked.has(field))));
+  if (wishes.includes('makes') && !criteria.makes) return ['newWishes names a brand, so put it in criteria.makes.'];
+  if (wishes.includes('models') && !criteria.models) return ['newWishes names a model, so put it in criteria.models.'];
+  if (older.length && wishes.some((wish) => wish === 'makes' || wish === 'models' || wish === 'all')) {
+    return [`Naming a brand or model, or asking for everything, starts a new search. Remove the earlier wishes ${older.join(', ')} from criteria: use exactly ${JSON.stringify(fresh)} and describe that search in message.`];
+  }
+  const searching = wishes.length > 0 || types.includes('setFilters');
+  const matches = matchingAutoMatchCars(criteria);
   const picked = pickAutoMatchCars(criteria);
   const ids = picked.map((car) => car.id);
-  if (!types.includes('setFilters')) {
-    // Swapping single cars keeps the search, and with no match the card keeps the cars it has.
-    if (types.some((type) => type === 'replaceCar' || type === 'addCar' || type === 'removeCar' || type === 'requestTestDrive')) return [];
-    if (!ids.length || shown.every((id) => { const car = getAutoMatchCar(id); return !car || matchesAutoMatchCriteria(car, criteria); })) return [];
-    return [`The cars in carIds do not fit criteria. Add the action {"type":"setFilters"} and send carIds ${JSON.stringify(ids)}.`];
+  if (!matches.length) {
+    if (wishes.length && older.length && matchingAutoMatchCars(fresh).length) {
+      return [`Nothing fits together with the earlier wishes ${older.join(', ')}. Drop them: use criteria ${JSON.stringify(fresh)} and say in message that you dropped them because nothing fitted.`];
+    }
+    return types.includes('setFilters') ? ['No car in the catalogue fits these criteria. Leave out setFilters, keep the current carIds, say plainly that nothing fits and that the card still shows the earlier cars.'] : [];
   }
-  if (!ids.length) return ['No comparable car fits these criteria. Leave out setFilters, keep the current carIds, say plainly that nothing fits and ask what to relax.'];
-  // Actions after setFilters may change the selection on purpose.
-  if (types.some((type) => type === 'replaceCar' || type === 'addCar' || type === 'removeCar')) return [];
-  if (shown.length === ids.length && ids.every((id) => shown.includes(id))) return [];
-  return [`With setFilters the card shows ${picked.map((car) => `${autoMatchCarName(car)} (${car.id}, €${car.priceEur})`).join('; ')}. Send carIds ${JSON.stringify(ids)} and name only these cars in message.`];
+  if (!searching && shown.every((id) => { const car = getAutoMatchCar(id); return !car || matchesAutoMatchCriteria(car, criteria); })) return [];
+  if (types.includes('setFilters') && shown.length === ids.length && ids.every((id) => shown.includes(id))) return [];
+  const others = matches.length - picked.length;
+  return [`Send the action {"type":"setFilters"} with carIds ${JSON.stringify(ids)}. ${matches.length} car${matches.length === 1 ? '' : 's'} fit. ` +
+    (picked.length ? `The race shows ${picked.map((car) => `${autoMatchCarName(car)} (€${car.priceEur})`).join('; ')}. Name only these as compared.` : 'None has an official fuel figure, so the card lists them without a race; say so.') +
+    (others && picked.length ? ` The other ${others} are listed below the race.` : '')];
 }
 
 function validateProps(props: Record<string, unknown>): string[] {
@@ -245,6 +278,9 @@ function validateProps(props: Record<string, unknown>): string[] {
       problems.push('criteria.makes must be a list of brand names.');
     }
   }
+  if (isRecord(props.criteria) && props.criteria.models !== undefined && (!Array.isArray(props.criteria.models) || props.criteria.models.some((model) => typeof model !== 'string'))) {
+    problems.push('criteria.models must be a list of model names.');
+  }
   if (props.actions !== undefined) {
     if (!Array.isArray(props.actions)) problems.push('actions must be an array.');
     else problems.push(...validateActions(props.actions));
@@ -324,9 +360,9 @@ function fallbackTemplate(props: Record<string, unknown>): string {
       lines.push(`${copy.cheapestByDistance}: ` + zones.map((z) =>
         `${short(z.carId)} ${roundAutoMatchKm(z.fromKm).toLocaleString(AUTO_MATCH_LOCALE)}–${roundAutoMatchKm(z.toKm).toLocaleString(AUTO_MATCH_LOCALE)} km`).join('; ') + '.');
     }
-    if (props.carIds.length === 0) lines.push(copy.emptyComparison);
+    const more = moreAutoMatchCars(criteria, props.carIds);
+    if (props.carIds.length === 0 && more.length === 0) lines.push(copy.emptyComparison);
     else {
-      const more = moreAutoMatchCars(criteria, props.carIds);
       if (more.length) {
         lines.push(`${more.length === 1 ? copy.oneMoreMatch : fillAutoMatchCopy(copy.moreMatches, { n: more.length })}: ` + more.map((car) =>
           `${autoMatchCarName(car)}, ${formatEur(car.priceEur)}, ${canRaceAutoMatch(car) ? `${car.fuelLPer100} L/100 km` : copy.fuelUseUnknown}`).join('; ') + '.');
@@ -400,6 +436,12 @@ export const AUTOMATCH: ComponentContract = {
       required: true,
       description: 'Current ownership period from UI state, or the 3-year default; integer 1–5.',
     },
+    newWishes: {
+      type: 'array',
+      required: true,
+      items: { type: 'string', enum: ['makes', 'models', 'bodyType', 'budget', 'year', 'fuelType', 'all'], description: 'One kind of wish.' },
+      description: 'What the shopper’s latest message names, even in one word or as a repeat: “bmw” is ["makes"], “tiguan” is ["models"], “SUVs under €20,000” is ["bodyType","budget"], “show me everything” is ["all"]. A yes to your own suggestion counts as naming that wish. Use [] when it names none, and in the opening greeting. The card is checked against this.',
+    },
     criteria: {
       type: 'object',
       required: true,
@@ -407,6 +449,7 @@ export const AUTOMATCH: ComponentContract = {
         budgetEur: { type: 'number', description: 'Current stated maximum budget in euros, when known.' },
         minimumPriceEur: { type: 'number', description: 'Lowest price in euros, only when the shopper gives a price range.' },
         makes: { type: 'array', items: { type: 'string', description: 'A brand exactly as in the catalogue, e.g. Mercedes-Benz.' }, description: 'Brands the shopper wants, when known.' },
+        models: { type: 'array', items: { type: 'string', description: 'A model name such as Tiguan, X1, C 220 d or XC60.' }, description: 'Models the shopper names, when known.' },
         fuelType: { type: 'string', description: 'Fuel the shopper wants, when known. Every catalogue car is diesel.' },
         bodyType: { type: 'string', description: 'Current stated body style, when known: sedan, suv or hatchback.' },
         minimumYear: { type: 'number', description: 'Current stated minimum model year, when known.' },

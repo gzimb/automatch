@@ -31,6 +31,7 @@ import {
   getAutoMatchCar,
   getAutoMatchRaceCar,
   matchesAutoMatchCriteria,
+  matchingAutoMatchCars,
   moreAutoMatchCars,
   pickAutoMatchCars,
   rankAutoMatchCars,
@@ -261,7 +262,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
         // A new search: the card picks the cars for the stated wishes itself, so the two cannot disagree.
         if (a.type === 'setFilters') {
           const picked = pickAutoMatchCars(criteria).map((car) => car.id);
-          if (!picked.length) { notice = 'noMatch'; continue; }
+          if (!matchingAutoMatchCars(criteria).length) { notice = 'noMatch'; continue; }
           notice = '';
           if (picked.length === next.carIds.length && picked.every((id) => next.carIds.includes(id))) continue;
           nextChanges.push({ kind: 'setFilters', fromIds: next.carIds, toIds: picked });
@@ -431,11 +432,14 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const ranking = rankAutoMatchCars(vehicles, settings.annualKm, settings.fuelPriceEur, settings.ownershipYears);
   /** The car a swap takes out: the one that costs most, or before a distance is chosen, the dearest to buy. */
   const lastPlaced = chosen ? ranking[ranking.length - 1]?.car : [...vehicles].sort((a, b) => b.priceEur - a.priceEur)[0];
-  const carChange = changes.filter((c) => c.kind === 'setFilters' || c.kind === 'replaceCar' || c.kind === 'addCar' || c.kind === 'removeCar').map((c) =>
+  const carChange = changes.filter((c) => c.kind === 'setFilters' || c.kind === 'replaceCar' || c.kind === 'addCar' || c.kind === 'removeCar').filter((c) => c.kind !== 'setFilters' || safeIds(c.toIds).length > 0).map((c) =>
     c.kind === 'setFilters' ? fillAutoMatchCopy(copy.nowComparing, { cars: safeIds(c.toIds).map(nameOf).join('; ') })
       : c.kind === 'replaceCar' ? fillAutoMatchCopy(copy.replaced, { to: nameOf(c.toCarId), from: nameOf(c.fromCarId) })
       : fillAutoMatchCopy(c.kind === 'addCar' ? copy.added : copy.removed, { car: nameOf(c.carId) }));
   const noticeText = actionNotice === 'noMatch' ? copy.noMatchingCar : actionNotice === 'noFuel' ? copy.cannotCompare : actionNotice === 'full' ? copy.comparisonFull : actionNotice === 'missing' ? copy.missingCar : actionNotice === 'invalid' ? copy.invalidAction : '';
+  const moreCars = moreAutoMatchCars(criteria, settings.carIds);
+  /** After a search every match is in view, not only the three in the race. */
+  const searchKey = actionList.some((a: unknown) => validAction(a) && a.type === 'setFilters') ? actionKey : '';
   const message = str(node.props.message);
   const headline = str(node.props.headline);
   const interactive = Boolean(api) && !isHistory;
@@ -446,13 +450,19 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
       {message ? <div className="stage-md max-w-prose text-[15px] leading-relaxed text-foreground/85"><LazyMarkdown text={message} /></div> : null}
       {!active || !vehicles.length ? <>
         {headline && !active ? <SurfaceHeader title={headline} /> : null}
-        {active ? <p className="text-base">{copy.emptyComparison}</p> : null}
+        {active && !moreCars.length ? <p className="text-base">{copy.emptyComparison}</p> : null}
+        {active && moreCars.length ? <section className="overflow-hidden rounded-[18px] border border-border bg-card">
+          {moreCars.some(canRaceAutoMatch) ? null : <p className="m-0 px-3.5 py-3 text-[15px] @3xl/automatch:px-[26px]">{copy.onlyListed}</p>}
+          <ul data-testid="automatch-more" className="m-0 list-none p-0">
+            {moreCars.map((car) => <MoreCar key={car.id} car={car} total={null} lowest={0} disabled={!interactive} onSwap={swapIn} />)}
+          </ul>
+        </section> : null}
         {active && carChange.length ? <p role="status" className="text-sm text-muted-foreground">{carChange.join(' ')}</p> : null}
         {active && noticeText ? <p role="status" aria-live="polite" className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-base">{noticeText}</p> : null}
         {active && undo.length && interactive ? <button type="button" onClick={undoLast} className={LINK}>{copy.undo}</button> : null}
       </> : <>
         <World settings={settings} chosen={chosen} guessed={guessed} vehicles={vehicles} prev={previousOf(settings, changes)} why={whyTheseAutoMatchCars(criteria, vehicles)}
-          status={carChange.join(' ')} notice={noticeText} moreCars={moreAutoMatchCars(criteria, settings.carIds)} lastPlaced={lastPlaced} asked={asked} interactive={interactive} hasApi={Boolean(api)} dragging={dragging}
+          status={carChange.join(' ')} notice={noticeText} moreCars={moreCars} searchKey={searchKey} lastPlaced={lastPlaced} asked={asked} interactive={interactive} hasApi={Boolean(api)} dragging={dragging}
           onKm={(km, mode) => { setGuessed(false); applySetting('annualKm', km, mode === 'keys' && draggingRef.current ? 'drag' : mode); }} onSetting={applySetting} onChoose={chooseKm} onDragStart={beginDrag} onDragEnd={endDrag} onSync={syncNow}
           onUndo={undo.length ? undoLast : null} onSwap={swapIn} onRecords={records} onTestDrive={testDrive} />
         {testDrives.map((carId) => <p key={carId} role="status" className="rounded-[14px] border border-border bg-card p-3 text-base">{AUTO_MATCH_TEST_DRIVE_NOTICE}</p>)}
@@ -476,6 +486,7 @@ interface WorldProps {
   status: string;
   notice: string;
   moreCars: AutoMatchCar[];
+  searchKey: string;
   lastPlaced: AutoMatchRaceCar | undefined;
   asked: Record<string, boolean>;
   interactive: boolean;
@@ -506,7 +517,8 @@ const World: FC<WorldProps> = (p) => {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(p.searchKey !== '');
+  useEffect(() => { if (p.searchKey) setMoreOpen(true); }, [p.searchKey]);
   const [typed, setTyped] = useState<{ value: string; error: boolean } | null>(null);
   useLayoutEffect(() => {
     const box = boxRef.current;

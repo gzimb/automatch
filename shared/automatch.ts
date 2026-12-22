@@ -40,6 +40,7 @@ export type AutoMatchRaceCar = AutoMatchCar & { fuelLPer100: number };
 /** What the shopper asked for. Unknown wishes are left out. */
 export interface AutoMatchCriteria {
   makes?: string[];
+  models?: string[];
   fuelType?: string;
   bodyType?: string;
   budgetEur?: number;
@@ -132,6 +133,7 @@ export interface AutoMatchCopy {
   moreMatches: string;
   fuelUseUnknown: string;
   cannotCompare: string;
+  onlyListed: string;
   distanceValue: string;
   distanceField: string;
   distanceError: string;
@@ -229,6 +231,7 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   oneMoreMatch: '1 more car matches',
   moreMatches: '{n} more cars match',
   fuelUseUnknown: 'Fuel use unknown',
+  onlyListed: 'These cars have no official fuel figure, so their total cost cannot be compared.',
   cannotCompare: 'That car has no official fuel figure, so its total cost cannot be compared.',
   distanceValue: '{km} km a year. {summary}',
   distanceField: 'Distance a year',
@@ -305,14 +308,19 @@ export const AUTO_MATCH_DEFAULT_SHOPPER = {
   ownershipYears: 3,
 };
 
+/** Letters and digits only, so "T-Roc", "t roc" and "Coupé" compare simply. */
+const plainKey = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
 /** Keeps only well-formed wishes, so the rest of the code can trust them. */
 export function readAutoMatchCriteria(value: unknown): AutoMatchCriteria {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const v = value as Record<string, unknown>;
   const text = (x: unknown) => typeof x === 'string' && x.trim() && !['any', 'unknown'].includes(x.trim().toLowerCase()) ? x.trim().toLowerCase() : undefined;
   const makes = Array.isArray(v.makes) ? v.makes.filter((m): m is string => typeof m === 'string' && m.trim() !== '') : [];
+  const models = Array.isArray(v.models) ? v.models.filter((m): m is string => typeof m === 'string' && plainKey(m) !== '') : [];
   return {
     ...(makes.length ? { makes } : {}),
+    ...(models.length ? { models } : {}),
     ...(text(v.fuelType) ? { fuelType: text(v.fuelType) } : {}),
     ...(text(v.bodyType) ? { bodyType: text(v.bodyType) } : {}),
     ...(typeof v.budgetEur === 'number' ? { budgetEur: v.budgetEur } : {}),
@@ -321,7 +329,17 @@ export function readAutoMatchCriteria(value: unknown): AutoMatchCriteria {
   };
 }
 
-const makeKey = (make: string) => make.trim().toLowerCase().replace(/^mercedes$/, 'mercedes-benz').replace(/^vw$/, 'volkswagen');
+const makeKey = (make: string) => {
+  const key = plainKey(make);
+  return ['mercedes', 'mercedesbenz', 'merc', 'benz'].includes(key) ? 'mercedes-benz' : key === 'vw' ? 'volkswagen' : key;
+};
+/** "Tiguan", "VW Tiguan", "C-Class" and "3 Series" all find their cars. */
+function matchesModel(car: AutoMatchCar, wanted: string): boolean {
+  const key = plainKey(wanted).replace(/^(volkswagen|vw|bmw|audi|volvo|mercedesbenz|mercedes)(?=.)/, '');
+  const names = [plainKey(car.model), plainKey(car.shortName)];
+  const family = /^([a-z])class$/.exec(key)?.[1] ?? /^(\d)series$/.exec(key)?.[1] ?? /^series(\d)$/.exec(key)?.[1];
+  return names.some((name) => family ? name.startsWith(family) && /^.\d{2}/.test(name) : name.startsWith(key));
+}
 const shortMake = (make: string) => makeKey(make) === 'mercedes-benz' ? 'Mercedes' : make;
 
 /** Make and short name, for the race lanes: "BMW X1 2016". */
@@ -332,6 +350,7 @@ export function autoMatchLaneName(car: AutoMatchCar): string {
 
 export function matchesAutoMatchCriteria(car: AutoMatchCar, c: AutoMatchCriteria): boolean {
   return !(c.makes && !c.makes.some((make) => makeKey(make) === makeKey(car.make))) &&
+    !(c.models && !c.models.some((model) => matchesModel(car, model))) &&
     !(c.fuelType && c.fuelType !== car.fuel) &&
     !(c.bodyType && c.bodyType !== car.body) &&
     !(c.budgetEur !== undefined && car.priceEur > c.budgetEur) &&
@@ -346,6 +365,11 @@ export function matchesAutoMatchCriteria(car: AutoMatchCar, c: AutoMatchCriteria
 export function pickAutoMatchCars(criteria: AutoMatchCriteria): AutoMatchRaceCar[] {
   return AUTO_MATCH_CATALOG.filter(canRaceAutoMatch).filter((car) => matchesAutoMatchCriteria(car, criteria))
     .sort((a, b) => a.priceEur - b.priceEur || a.odometerKm - b.odometerKm).slice(0, 3);
+}
+
+/** Every catalogue car that fits, also those without a fuel figure. */
+export function matchingAutoMatchCars(criteria: AutoMatchCriteria): AutoMatchCar[] {
+  return AUTO_MATCH_CATALOG.filter((car) => matchesAutoMatchCriteria(car, criteria));
 }
 
 /** Matching cars that are not in the comparison, comparable ones first, then by price. Empty without any wish. */
@@ -365,6 +389,7 @@ export function whyTheseAutoMatchCars(criteria: AutoMatchCriteria, cars: readonl
     const premium = [...new Set(criteria.makes.map(makeKey))].sort().join() === 'audi,bmw,mercedes-benz';
     parts.push(premium ? fillAutoMatchCopy(copy.germanPremium, { makes: names }) : names);
   }
+  if (criteria.models) parts.push(criteria.models.join(', '));
   if (criteria.bodyType) parts.push(criteria.bodyType === 'suv' ? copy.suv : criteria.bodyType);
   if (criteria.fuelType) parts.push(criteria.fuelType);
   if (criteria.minimumYear !== undefined) parts.push(fillAutoMatchCopy(copy.fromYear, { year: criteria.minimumYear }));
