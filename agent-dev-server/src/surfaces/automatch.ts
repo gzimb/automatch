@@ -12,13 +12,22 @@ import {
   analyseAutoMatchDistance,
   fillAutoMatchCopy,
   formatAutoMatchListingDate,
+  autoMatchCarName,
+  canRaceAutoMatch,
   getAutoMatchCar,
+  getAutoMatchRaceCar,
+  moreAutoMatchCars,
   rankAutoMatchCars,
   roundAutoMatchKm,
-  type AutoMatchCar,
+  readAutoMatchCriteria,
+  whyTheseAutoMatchCars,
+  type AutoMatchRaceCar,
 } from '../../../shared/automatch.ts';
 
 const catalogIds = new Set(AUTO_MATCH_CATALOG.map((car) => car.id));
+/** Cars with an official fuel figure. Only these can be compared by total cost. */
+const raceIds = new Set(AUTO_MATCH_CATALOG.filter(canRaceAutoMatch).map((car) => car.id));
+const noFuelFigure = 'has no official fuel figure, so it cannot be in the comparison. Mention it as another match instead.';
 const actionKeys: Record<string, string[]> = {
   setAnnualKm: ['type', 'km'],
   setFuelPrice: ['type', 'eur'],
@@ -109,6 +118,8 @@ function validateActions(value: unknown[]): string[] {
           !catalogIds.has(action.carId)
         ) {
           problems.push(`${prefix} needs a valid slot and a car from the supplied catalogue.`);
+        } else if (!raceIds.has(action.carId)) {
+          problems.push(`${prefix}: ${action.carId} ${noFuelFigure}`);
         }
         break;
       case 'addCar':
@@ -116,6 +127,8 @@ function validateActions(value: unknown[]): string[] {
       case 'requestTestDrive':
         if (typeof action.carId !== 'string' || !catalogIds.has(action.carId)) {
           problems.push(`${prefix} carId must identify a car from the supplied catalogue.`);
+        } else if (action.type === 'addCar' && !raceIds.has(action.carId)) {
+          problems.push(`${prefix}: ${action.carId} ${noFuelFigure}`);
         }
         break;
     }
@@ -139,6 +152,8 @@ function validateProps(props: Record<string, unknown>): string[] {
     new Set(props.carIds).size !== props.carIds.length
   ) {
     problems.push('carIds must contain at most three unique ids from the supplied catalogue.');
+  } else {
+    for (const id of props.carIds) if (!raceIds.has(id)) problems.push(`${id} ${noFuelFigure}`);
   }
   if (
     typeof props.annualKm !== 'number' ||
@@ -192,6 +207,12 @@ function validateProps(props: Record<string, unknown>): string[] {
     ) {
       problems.push('criteria.bodyType must be a string.');
     }
+    if (props.criteria.fuelType !== undefined && typeof props.criteria.fuelType !== 'string') {
+      problems.push('criteria.fuelType must be a string.');
+    }
+    if (props.criteria.makes !== undefined && (!Array.isArray(props.criteria.makes) || props.criteria.makes.some((make) => typeof make !== 'string'))) {
+      problems.push('criteria.makes must be a list of brand names.');
+    }
   }
   if (props.actions !== undefined) {
     if (!Array.isArray(props.actions)) problems.push('actions must be an array.');
@@ -204,7 +225,7 @@ function isValidCarIds(value: unknown): value is string[] {
   return (
     Array.isArray(value) &&
     value.length <= 3 &&
-    value.every((id) => typeof id === 'string' && catalogIds.has(id)) &&
+    value.every((id) => typeof id === 'string' && raceIds.has(id)) &&
     new Set(value).size === value.length
   );
 }
@@ -244,17 +265,21 @@ function fallbackTemplate(props: Record<string, unknown>): string {
     const fuelPriceEur = typeof props.fuelPriceEur === 'number' ? props.fuelPriceEur : 1.5;
     const ownershipYears = typeof props.ownershipYears === 'number' ? props.ownershipYears : 3;
     const years = ownershipYears === 1 ? copy.oneYear : fillAutoMatchCopy(copy.manyYears, { n: ownershipYears });
-    const cars = props.carIds.map(getAutoMatchCar).filter((car): car is AutoMatchCar => Boolean(car));
+    const cars = props.carIds.map(getAutoMatchRaceCar).filter((car): car is AutoMatchRaceCar => Boolean(car));
+    const criteria = readAutoMatchCriteria(props.criteria);
+    const why = whyTheseAutoMatchCars(criteria, cars);
+    if (why) lines.push(why);
     const ranking = rankAutoMatchCars(cars, annualKm, fuelPriceEur, ownershipYears);
     const km = annualKm.toLocaleString(AUTO_MATCH_LOCALE);
     if (ranking.length) lines.push(fillAutoMatchCopy(copy.costsLeast, { car: ranking[0].car.shortName, km }));
     ranking.forEach(({ car, annualFuel, total }, index) => {
       const history = car.serviceHistory === 'unknown' ? copy.unknown : car.serviceHistory === 'full' ? copy.fullHistory : copy.partialHistory;
       lines.push(
-        `${index === 0 ? `${copy.lowestTotalCost}: ` : ''}${car.make} ${car.model} (${car.year}): ${formatEur(total)} = ` +
+        `${index === 0 ? `${copy.lowestTotalCost}: ` : ''}${autoMatchCarName(car)}: ${formatEur(total)} = ` +
           `${fillAutoMatchCopy(copy.breakdown, { price: formatEur(car.priceEur), fuel: formatEur(annualFuel), years })}` +
           `${index > 0 ? ` (+${formatEur(total - ranking[0].total)})` : ''}. ` +
-          `${copy.odometer}: ${car.odometerKm.toLocaleString(AUTO_MATCH_LOCALE)} km; ${copy.power}: ${car.powerHp} hp; ` +
+          `${copy.odometer}: ${car.odometerKm.toLocaleString(AUTO_MATCH_LOCALE)} km; ` +
+          `${car.powerHp === 'unknown' ? '' : `${copy.power}: ${car.powerHp} hp; `}` +
           `${copy.fuelUse}: ${car.fuelLPer100} L/100 km; ${copy.serviceHistory}: ${history}.`,
       );
     });
@@ -268,7 +293,14 @@ function fallbackTemplate(props: Record<string, unknown>): string {
         `${short(z.carId)} ${roundAutoMatchKm(z.fromKm).toLocaleString(AUTO_MATCH_LOCALE)}–${roundAutoMatchKm(z.toKm).toLocaleString(AUTO_MATCH_LOCALE)} km`).join('; ') + '.');
     }
     if (props.carIds.length === 0) lines.push(copy.emptyComparison);
-    else lines.push(copy.footnote);
+    else {
+      const more = moreAutoMatchCars(criteria, props.carIds);
+      if (more.length) {
+        lines.push(`${more.length === 1 ? copy.oneMoreMatch : fillAutoMatchCopy(copy.moreMatches, { n: more.length })}: ` + more.map((car) =>
+          `${autoMatchCarName(car)}, ${formatEur(car.priceEur)}, ${canRaceAutoMatch(car) ? `${car.fuelLPer100} L/100 km` : copy.fuelUseUnknown}`).join('; ') + '.');
+      }
+      lines.push(copy.footnote, copy.officialFigures);
+    }
     if (Array.isArray(props.actions) && props.actions.some((action) => isRecord(action) && action.type === 'requestTestDrive')) {
       lines.push(AUTO_MATCH_TEST_DRIVE_NOTICE);
     }
@@ -289,14 +321,14 @@ const actionItem: Record<string, PropSpec> = {
   slot: { type: 'number', description: 'Zero-based comparison slot (0–2) for replaceCar. An empty slot adds the car after the current ones.' },
   carId: {
     type: 'string',
-    description: 'An exact car id from the six-car catalogue, used by replaceCar, addCar, removeCar, or requestTestDrive.',
+    description: 'An exact car id from the catalogue, used by replaceCar, addCar, removeCar, or requestTestDrive. A car whose fuel use is unknown cannot be added.',
   },
 };
 
 export const AUTOMATCH: ComponentContract = {
   component: 'AutoMatch',
   purpose:
-    'AutoMatch’s single persistent response and comparison card for a fictional Kosovo demo. Always write in English. The fixed author/dealership disclosure and sample date remain visible on every answer. Use only the supplied six-car catalogue; never invent an availability, listing URL, phone number, contact or confirmed transaction. The card calculates costs in code, publishes them with every crossover distance and the cheapest car by distance in /comparison/summary, and validates agent-issued actions before changing its bound state. Quote that summary instead of doing arithmetic. Reuse surfaceId automatch-main throughout this shopping conversation.',
+    'AutoMatch’s single persistent response and comparison card for an independent Kosovo demo that uses real public listings from Best Auto Market, with which it is not affiliated. Always write in English. The fixed author/dealership disclosure and listing-check date remain visible on every answer. Use only the supplied catalogue; never invent an availability, listing URL, phone number, contact or confirmed transaction. The card calculates costs in code, publishes them with every crossover distance and the cheapest car by distance in /comparison/summary, and validates agent-issued actions before changing its bound state. Quote that summary instead of doing arithmetic. Reuse surfaceId automatch-main throughout this shopping conversation.',
   props: {
     headline: {
       type: 'string',
@@ -319,7 +351,7 @@ export const AUTOMATCH: ComponentContract = {
       type: 'array',
       required: true,
       items: { type: 'string', description: 'Exact catalogue car id.' },
-      description: 'Current selection of zero to three unique catalogue ids, in comparison-column order. Use [] during intake and when no cars remain. This only sets the first comparison; afterwards change cars with addCar, replaceCar or removeCar actions.',
+      description: 'Current selection of zero to three unique catalogue ids with a known fuel figure, in comparison-column order. Use [] during intake and when no cars remain. This only sets the first comparison; afterwards change cars with addCar, replaceCar or removeCar actions.',
     },
     annualKm: {
       type: 'number',
@@ -341,7 +373,9 @@ export const AUTOMATCH: ComponentContract = {
       required: true,
       items: {
         budgetEur: { type: 'number', description: 'Current stated maximum budget in euros, when known.' },
-        bodyType: { type: 'string', description: 'Current stated body-style constraint, when known.' },
+        makes: { type: 'array', items: { type: 'string', description: 'A brand exactly as in the catalogue, e.g. Mercedes-Benz.' }, description: 'Brands the shopper wants, when known.' },
+        fuelType: { type: 'string', description: 'Fuel the shopper wants, when known. Every catalogue car is diesel.' },
+        bodyType: { type: 'string', description: 'Current stated body style, when known: sedan, suv or hatchback.' },
         minimumYear: { type: 'number', description: 'Current stated minimum model year, when known.' },
         priorities: {
           type: 'array',
@@ -349,7 +383,7 @@ export const AUTOMATCH: ComponentContract = {
           description: 'Current shopper priorities, when known.',
         },
       },
-      description: 'Current stated shopper constraints. Omit unknown facts; the UI uses these to reject added or replacement cars that violate explicit budget, body or minimum-year constraints.',
+      description: 'Current stated shopper constraints. Omit unknown facts; the UI uses these to write the “why these cars” line, list the other matching cars, and reject added or replacement cars that violate an explicit constraint.',
     },
     actions: {
       type: 'array',
@@ -381,7 +415,7 @@ export const AUTOMATCH: ComponentContract = {
       context: {
         carId: { type: 'string', description: 'Stable catalogue car id.' },
         carName: { type: 'string', description: 'Displayed make and model.' },
-        priceEur: { type: 'number', description: 'Supplied sample price.' },
+        priceEur: { type: 'number', description: 'Listed price.' },
       },
     },
   },

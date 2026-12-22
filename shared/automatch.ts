@@ -1,29 +1,55 @@
-export type AutoMatchBody = 'sedan' | 'suv';
+import catalogue from './catalogue.json' with { type: 'json' };
+
+export type AutoMatchBody = 'sedan' | 'suv' | 'hatchback' | 'unknown';
 export type AutoMatchServiceHistory = 'full' | 'partial' | 'unknown';
 export type AutoMatchKnownOrUnknownNumber = number | 'unknown';
 
 export interface AutoMatchCar {
   id: string;
   make: string;
-  /** Short name for chart labels and sentences, e.g. "Mercedes". */
+  /** Short name for chart labels and sentences. Same-model cars carry their year, and mileage if the year is the same too. */
   shortName: string;
   model: string;
   year: number;
   body: AutoMatchBody;
+  /** "inferred" when the listing gives no body type and it was filled in from the model. */
+  bodySource: 'listing' | 'inferred';
   fuel: 'diesel';
   priceEur: number;
   odometerKm: number;
-  powerHp: number;
-  fuelLPer100: number;
+  powerHp: AutoMatchKnownOrUnknownNumber;
+  powerSource: 'listing' | 'manufacturer' | 'unknown';
+  /** Official combined figure. A car without one cannot be in the cost comparison. */
+  fuelLPer100: AutoMatchKnownOrUnknownNumber;
+  fuelLPer100Range: [number, number] | 'unknown';
+  fuelCycle: 'NEDC' | 'unknown';
+  fuelSource: 'listing' | 'manufacturer' | 'unknown';
+  fuelSourceUrl: string;
+  fuelNote: string;
   serviceHistory: AutoMatchServiceHistory;
   owners: AutoMatchKnownOrUnknownNumber;
+  status: 'In Kosovo' | 'In transit';
   listingUrl: string;
+  listingTitle: string;
+  dateChecked: string;
 }
 
-export const AUTO_MATCH_DEALERSHIP_NAME = 'Demo Auto Prishtina';
+/** A car with a known fuel figure: the only kind that can be ranked by total cost. */
+export type AutoMatchRaceCar = AutoMatchCar & { fuelLPer100: number };
+
+/** What the shopper asked for. Unknown wishes are left out. */
+export interface AutoMatchCriteria {
+  makes?: string[];
+  fuelType?: string;
+  bodyType?: string;
+  budgetEur?: number;
+  minimumYear?: number;
+}
+
+export const AUTO_MATCH_DEALERSHIP_NAME = 'Best Auto Market, Prizren';
 export const AUTO_MATCH_DEMO_LABEL =
-  'Independent demo by Gzim Berisha. Sample listings for demonstration only. Not a real dealership.';
-export const AUTO_MATCH_LISTINGS_CHECKED = '2026-12-21';
+  'Independent demo by Gzim Berisha. Not affiliated with Best Auto Market. Listings from their public website on 22 December 2026.';
+export const AUTO_MATCH_LISTINGS_CHECKED = '2026-12-22';
 export const AUTO_MATCH_TEST_DRIVE_NOTICE =
   "Demo: in a live version this request would go to the dealership's calendar. No booking has been made.";
 
@@ -42,104 +68,8 @@ export function formatAutoMatchListingDate(): string {
   }).format(date);
 }
 
-export const AUTO_MATCH_CATALOG: readonly AutoMatchCar[] = [
-  {
-    id: 'bmw-520d-2020',
-    make: 'BMW',
-    shortName: 'BMW',
-    model: '520d',
-    year: 2020,
-    body: 'sedan',
-    fuel: 'diesel',
-    priceEur: 23500,
-    odometerKm: 98000,
-    powerHp: 190,
-    fuelLPer100: 5.2,
-    serviceHistory: 'unknown',
-    owners: 'unknown',
-    listingUrl: '',
-  },
-  {
-    id: 'audi-a6-2020',
-    make: 'Audi',
-    shortName: 'Audi',
-    model: 'A6 40 TDI',
-    year: 2020,
-    body: 'sedan',
-    fuel: 'diesel',
-    priceEur: 22900,
-    odometerKm: 112000,
-    powerHp: 204,
-    fuelLPer100: 5.9,
-    serviceHistory: 'full',
-    owners: 2,
-    listingUrl: '',
-  },
-  {
-    id: 'mercedes-e220d-2020',
-    make: 'Mercedes-Benz',
-    shortName: 'Mercedes',
-    model: 'E 220 d',
-    year: 2020,
-    body: 'sedan',
-    fuel: 'diesel',
-    priceEur: 24500,
-    odometerKm: 105000,
-    powerHp: 194,
-    fuelLPer100: 5.3,
-    serviceHistory: 'partial',
-    owners: 1,
-    listingUrl: '',
-  },
-  {
-    id: 'skoda-superb-2021',
-    make: 'Skoda',
-    shortName: 'Skoda',
-    model: 'Superb 2.0 TDI',
-    year: 2021,
-    body: 'sedan',
-    fuel: 'diesel',
-    priceEur: 21900,
-    odometerKm: 89000,
-    powerHp: 150,
-    fuelLPer100: 4.9,
-    serviceHistory: 'full',
-    owners: 1,
-    listingUrl: '',
-  },
-  {
-    id: 'vw-passat-2020',
-    make: 'Volkswagen',
-    shortName: 'Passat',
-    model: 'Passat 2.0 TDI',
-    year: 2020,
-    body: 'sedan',
-    fuel: 'diesel',
-    priceEur: 19800,
-    odometerKm: 121000,
-    powerHp: 150,
-    fuelLPer100: 5.0,
-    serviceHistory: 'unknown',
-    owners: 'unknown',
-    listingUrl: '',
-  },
-  {
-    id: 'volvo-xc60-2020',
-    make: 'Volvo',
-    shortName: 'Volvo',
-    model: 'XC60 B4 D',
-    year: 2020,
-    body: 'suv',
-    fuel: 'diesel',
-    priceEur: 28900,
-    odometerKm: 95000,
-    powerHp: 197,
-    fuelLPer100: 6.1,
-    serviceHistory: 'full',
-    owners: 1,
-    listingUrl: '',
-  },
-];
+/** Real listings, checked on AUTO_MATCH_LISTINGS_CHECKED. Values the listing does not give are "unknown". */
+export const AUTO_MATCH_CATALOG = catalogue as unknown as readonly AutoMatchCar[];
 
 export interface AutoMatchCopy {
   listingsChecked: string;
@@ -153,6 +83,15 @@ export interface AutoMatchCopy {
   lowestTotalCost: string;
   breakdown: string;
   footnote: string;
+  officialFigures: string;
+  whyTheseCars: string;
+  germanPremium: string;
+  upTo: string;
+  fromYear: string;
+  oneMoreMatch: string;
+  moreMatches: string;
+  fuelUseUnknown: string;
+  cannotCompare: string;
   chartTitle: string;
   chartSubtitle: string;
   distanceLabel: string;
@@ -186,6 +125,7 @@ export interface AutoMatchCopy {
   partialHistory: string;
   sedan: string;
   suv: string;
+  hatchback: string;
   diesel: string;
   requestTestDrive: string;
   testDriveShort: string;
@@ -208,7 +148,7 @@ export interface AutoMatchCopy {
 
 /** All card and fallback wording, English only. Placeholders in braces are filled by code. */
 export const AUTO_MATCH_COPY: AutoMatchCopy = {
-  listingsChecked: 'Sample listings checked',
+  listingsChecked: 'Listings checked',
   emptyComparison: 'No cars are in this comparison yet. Tell me which cars you would like to compare.',
   costsLeast: 'The {car} costs least at {km} km a year.',
   overtook: 'The {car} overtook the {other} at ~{km} km.',
@@ -219,6 +159,15 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   lowestTotalCost: 'Lowest total cost',
   breakdown: '{price} + {fuel} fuel × {years}',
   footnote: 'Total cost is price plus fuel. Servicing, insurance, tax and resale value are not included.',
+  officialFigures: 'Official NEDC figures; real use is usually higher.',
+  whyTheseCars: 'Why these cars: {criteria}.',
+  germanPremium: 'German premium ({makes})',
+  upTo: 'up to {amount}',
+  fromYear: 'from {year}',
+  oneMoreMatch: '1 more car matches',
+  moreMatches: '{n} more cars match',
+  fuelUseUnknown: 'Fuel use unknown',
+  cannotCompare: 'That car has no official fuel figure, so its total cost cannot be compared.',
   chartTitle: 'Drag to change your distance',
   chartSubtitle: 'Total cost compared with the {car}',
   distanceLabel: 'Distance a year. Drag along the chart',
@@ -252,6 +201,7 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   partialHistory: 'Partial',
   sedan: 'Sedan',
   suv: 'SUV',
+  hatchback: 'Hatchback',
   diesel: 'Diesel',
   requestTestDrive: 'Request a test drive',
   testDriveShort: 'Test drive',
@@ -283,8 +233,83 @@ export function getAutoMatchCar(carId: unknown): AutoMatchCar | undefined {
   return typeof carId === 'string' ? AUTO_MATCH_CATALOG.find((car) => car.id === carId) : undefined;
 }
 
+export function canRaceAutoMatch(car: AutoMatchCar | undefined): car is AutoMatchRaceCar {
+  return typeof car?.fuelLPer100 === 'number';
+}
+
+/** A car that can be in the cost comparison, or undefined. */
+export function getAutoMatchRaceCar(carId: unknown): AutoMatchRaceCar | undefined {
+  const car = getAutoMatchCar(carId);
+  return canRaceAutoMatch(car) ? car : undefined;
+}
+
+/** Full name with year, plus mileage when another listing is the same model and year. */
+export function autoMatchCarName(car: AutoMatchCar): string {
+  const twin = AUTO_MATCH_CATALOG.some((other) => other.id !== car.id && other.make === car.make && other.model === car.model && other.year === car.year);
+  return `${car.make} ${car.model} ${car.year}${twin ? `, ${car.odometerKm.toLocaleString(AUTO_MATCH_LOCALE)} km` : ''}`;
+}
+
+/** The profile the demo opens with, and the comparison it gives. */
+export const AUTO_MATCH_DEFAULT_SHOPPER = {
+  criteria: { makes: ['BMW', 'Mercedes-Benz', 'Audi'], fuelType: 'diesel', budgetEur: 19000 },
+  carIds: ['bmw-x1-20d-2016', 'mercedes-c220d-2017', 'mercedes-c220d-2018'],
+  annualKm: 15000,
+  fuelPriceEur: 1.5,
+  ownershipYears: 3,
+};
+
+/** Keeps only well-formed wishes, so the rest of the code can trust them. */
+export function readAutoMatchCriteria(value: unknown): AutoMatchCriteria {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const v = value as Record<string, unknown>;
+  const text = (x: unknown) => typeof x === 'string' && x.trim() && !['any', 'unknown'].includes(x.trim().toLowerCase()) ? x.trim().toLowerCase() : undefined;
+  const makes = Array.isArray(v.makes) ? v.makes.filter((m): m is string => typeof m === 'string' && m.trim() !== '') : [];
+  return {
+    ...(makes.length ? { makes } : {}),
+    ...(text(v.fuelType) ? { fuelType: text(v.fuelType) } : {}),
+    ...(text(v.bodyType) ? { bodyType: text(v.bodyType) } : {}),
+    ...(typeof v.budgetEur === 'number' ? { budgetEur: v.budgetEur } : {}),
+    ...(typeof v.minimumYear === 'number' ? { minimumYear: v.minimumYear } : {}),
+  };
+}
+
+const makeKey = (make: string) => make.trim().toLowerCase().replace(/^mercedes$/, 'mercedes-benz').replace(/^vw$/, 'volkswagen');
+const shortMake = (make: string) => makeKey(make) === 'mercedes-benz' ? 'Mercedes' : make;
+
+export function matchesAutoMatchCriteria(car: AutoMatchCar, c: AutoMatchCriteria): boolean {
+  return !(c.makes && !c.makes.some((make) => makeKey(make) === makeKey(car.make))) &&
+    !(c.fuelType && c.fuelType !== car.fuel) &&
+    !(c.bodyType && c.bodyType !== car.body) &&
+    !(c.budgetEur !== undefined && car.priceEur > c.budgetEur) &&
+    !(c.minimumYear !== undefined && car.year < c.minimumYear);
+}
+
+/** Matching cars that are not in the comparison, comparable ones first, then by price. Empty without any wish. */
+export function moreAutoMatchCars(criteria: AutoMatchCriteria, shownIds: readonly string[]): AutoMatchCar[] {
+  if (!Object.keys(criteria).length) return [];
+  return AUTO_MATCH_CATALOG.filter((car) => !shownIds.includes(car.id) && matchesAutoMatchCriteria(car, criteria))
+    .sort((a, b) => Number(canRaceAutoMatch(b)) - Number(canRaceAutoMatch(a)) || a.priceEur - b.priceEur);
+}
+
+/** "Why these cars", or nothing when there are no wishes or a shown car does not meet them. */
+export function whyTheseAutoMatchCars(criteria: AutoMatchCriteria, cars: readonly AutoMatchCar[]): string {
+  if (!Object.keys(criteria).length || !cars.length || !cars.every((car) => matchesAutoMatchCriteria(car, criteria))) return '';
+  const copy = AUTO_MATCH_COPY;
+  const parts: string[] = [];
+  if (criteria.makes) {
+    const names = criteria.makes.map(shortMake).join(', ');
+    const premium = [...new Set(criteria.makes.map(makeKey))].sort().join() === 'audi,bmw,mercedes-benz';
+    parts.push(premium ? fillAutoMatchCopy(copy.germanPremium, { makes: names }) : names);
+  }
+  if (criteria.bodyType) parts.push(criteria.bodyType === 'suv' ? copy.suv : criteria.bodyType);
+  if (criteria.fuelType) parts.push(criteria.fuelType);
+  if (criteria.minimumYear !== undefined) parts.push(fillAutoMatchCopy(copy.fromYear, { year: criteria.minimumYear }));
+  if (criteria.budgetEur !== undefined) parts.push(fillAutoMatchCopy(copy.upTo, { amount: `€${criteria.budgetEur.toLocaleString(AUTO_MATCH_LOCALE)}` }));
+  return fillAutoMatchCopy(copy.whyTheseCars, { criteria: parts.join(', ') });
+}
+
 export function calculateAnnualFuelCost(
-  car: AutoMatchCar,
+  car: AutoMatchRaceCar,
   annualKm: number,
   fuelPriceEur: number,
 ): number {
@@ -292,7 +317,7 @@ export function calculateAnnualFuelCost(
 }
 
 export function calculateTotalCost(
-  car: AutoMatchCar,
+  car: AutoMatchRaceCar,
   annualKm: number,
   fuelPriceEur: number,
   ownershipYears: number,
@@ -329,7 +354,7 @@ export interface AutoMatchDistanceAnalysis {
 }
 
 /** Total cost before the annual fuel cost is rounded, so lines stay straight between distances. */
-function exactTotal(car: AutoMatchCar, km: number, fuelPriceEur: number, years: number): number {
+function exactTotal(car: AutoMatchRaceCar, km: number, fuelPriceEur: number, years: number): number {
   return car.priceEur + (km * car.fuelLPer100 * fuelPriceEur / 100) * years;
 }
 
@@ -339,7 +364,7 @@ function exactTotal(car: AutoMatchCar, km: number, fuelPriceEur: number, years: 
  * summary, by the agent's replies.
  */
 export function analyseAutoMatchDistance(
-  cars: readonly AutoMatchCar[],
+  cars: readonly AutoMatchRaceCar[],
   fuelPriceEur: number,
   ownershipYears: number,
   minKm = AUTO_MATCH_KM_MIN,
@@ -378,11 +403,11 @@ export function analyseAutoMatchDistance(
 
 /** The cheapest car at a distance, by the same rounded totals the card shows. */
 export function rankAutoMatchCars(
-  cars: readonly AutoMatchCar[],
+  cars: readonly AutoMatchRaceCar[],
   annualKm: number,
   fuelPriceEur: number,
   ownershipYears: number,
-): { car: AutoMatchCar; annualFuel: number; total: number }[] {
+): { car: AutoMatchRaceCar; annualFuel: number; total: number }[] {
   return cars
     .map((car) => ({ car, annualFuel: calculateAnnualFuelCost(car, annualKm, fuelPriceEur), total: calculateTotalCost(car, annualKm, fuelPriceEur, ownershipYears) }))
     .sort((x, y) => x.total - y.total || x.car.priceEur - y.car.priceEur);
@@ -402,7 +427,7 @@ export interface AutoMatchSummary {
 }
 
 export function summariseAutoMatch(
-  cars: readonly AutoMatchCar[],
+  cars: readonly AutoMatchRaceCar[],
   annualKm: number,
   fuelPriceEur: number,
   ownershipYears: number,

@@ -19,14 +19,22 @@ import {
   AUTO_MATCH_YEARS_MAX,
   AUTO_MATCH_YEARS_MIN,
   analyseAutoMatchDistance,
+  autoMatchCarName,
+  canRaceAutoMatch,
   clampAutoMatchKm,
   fillAutoMatchCopy,
   formatAutoMatchListingDate,
   getAutoMatchCar,
+  getAutoMatchRaceCar,
+  matchesAutoMatchCriteria,
+  moreAutoMatchCars,
   rankAutoMatchCars,
+  readAutoMatchCriteria,
   roundAutoMatchKm,
   summariseAutoMatch,
+  whyTheseAutoMatchCars,
   type AutoMatchCar,
+  type AutoMatchRaceCar,
 } from '../../../../../shared/automatch.ts';
 
 type Kind = 'annualKm' | 'fuelPriceEur' | 'ownershipYears';
@@ -41,6 +49,8 @@ const JOIN_MS = 700;
 const MAX_CARS = 3;
 const FUEL_STEP = 0.05;
 const KNOWN = new Set(AUTO_MATCH_CATALOG.map((car) => car.id));
+/** Cars with a fuel figure. The others are only listed, never compared by cost. */
+const RACE = new Set(AUTO_MATCH_CATALOG.filter(canRaceAutoMatch).map((car) => car.id));
 const fmtNumber = new Intl.NumberFormat(AUTO_MATCH_LOCALE);
 const fmtMoney = new Intl.NumberFormat(AUTO_MATCH_LOCALE, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const fmtFuelPrice = new Intl.NumberFormat(AUTO_MATCH_LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -61,13 +71,13 @@ function safeIds(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
   for (const id of value) {
-    if (typeof id === 'string' && KNOWN.has(id)) seen.add(id);
+    if (typeof id === 'string' && RACE.has(id)) seen.add(id);
     if (seen.size === MAX_CARS) break;
   }
   return [...seen];
 }
-function carsOf(ids: string[]): AutoMatchCar[] {
-  return ids.map(getAutoMatchCar).filter((car): car is AutoMatchCar => Boolean(car));
+function carsOf(ids: string[]): AutoMatchRaceCar[] {
+  return ids.map(getAutoMatchRaceCar).filter((car): car is AutoMatchRaceCar => Boolean(car));
 }
 
 function whenAccepted(root: HTMLElement | null, run: () => void): () => void {
@@ -87,15 +97,7 @@ function shortHash(input: string): string {
 }
 function nameOf(carId: string | undefined): string {
   const car = getAutoMatchCar(carId);
-  return car ? `${car.make} ${car.model}` : '';
-}
-function criteriaMatch(car: AutoMatchCar, criteria: Record<string, unknown>): boolean {
-  const budget = criteria.budgetEur;
-  const year = criteria.minimumYear;
-  const body = typeof criteria.bodyType === 'string' ? criteria.bodyType.toLowerCase() : '';
-  return !(typeof budget === 'number' && car.priceEur > budget) &&
-    !(typeof year === 'number' && car.year < year) &&
-    (!body || body === 'any' || body === 'unknown' || body === car.body);
+  return car ? autoMatchCarName(car) : '';
 }
 function validAction(action: unknown): action is Action {
   if (!action || typeof action !== 'object' || Array.isArray(action)) return false;
@@ -139,8 +141,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const annualProp = clampAutoMatchKm(numberOr(node.props.annualKm, 15000));
   const fuelProp = numberOr(node.props.fuelPriceEur, 1.5);
   const yearsProp = numberOr(node.props.ownershipYears, 3);
-  const criteria = node.props.criteria && typeof node.props.criteria === 'object' && !Array.isArray(node.props.criteria)
-    ? node.props.criteria as Record<string, unknown> : {};
+  const criteria = readAutoMatchCriteria(node.props.criteria);
   const actionList = Array.isArray(node.props.actions) ? node.props.actions : [];
   const initialKey = `${incomingIds.join(',')}|${annualProp}|${fuelProp}|${yearsProp}`;
   // Identifies this agent update, not just its actions: the same action can be asked for again later.
@@ -169,6 +170,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const [asked, setAsked] = useState<Record<string, boolean>>({});
   const [edit, setEdit] = useState<{ value: string; error: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const draggingRef = useRef(false);
   /** The change in progress: one whole drag, or a burst of key presses, is one undo step. */
   const gesture = useRef<{ start: Settings; at: number; pointer: boolean } | null>(null);
@@ -248,9 +250,10 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
         if (a.type === 'addCar' || (a.type === 'replaceCar' && Number(a.slot) >= next.carIds.length)) {
           const added = getAutoMatchCar(a.carId);
           if (!added) { notice = 'invalid'; continue; }
+          if (!canRaceAutoMatch(added)) { notice = 'noFuel'; continue; }
           if (next.carIds.includes(added.id)) { notice = ''; continue; }
           if (next.carIds.length >= MAX_CARS) { notice = 'full'; continue; }
-          if (!criteriaMatch(added, criteria)) { notice = 'noMatch'; continue; }
+          if (!matchesAutoMatchCriteria(added, criteria)) { notice = 'noMatch'; continue; }
           next = { ...next, carIds: [...next.carIds, added.id] };
           nextChanges.push({ kind: 'addCar', carId: added.id });
           notice = '';
@@ -261,7 +264,8 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
           const replacement = getAutoMatchCar(a.carId);
           const old = getAutoMatchCar(next.carIds[slot]);
           if (!replacement || !old || next.carIds.includes(replacement.id)) { notice = 'missing'; continue; }
-          if (!criteriaMatch(replacement, criteria)) { notice = 'noMatch'; continue; }
+          if (!canRaceAutoMatch(replacement)) { notice = 'noFuel'; continue; }
+          if (!matchesAutoMatchCriteria(replacement, criteria)) { notice = 'noMatch'; continue; }
           next = { ...next, carIds: next.carIds.map((id, index) => index === slot ? replacement.id : id) };
           nextChanges.push({ kind: 'replaceCar', fromCarId: old.id, toCarId: replacement.id });
           notice = '';
@@ -391,10 +395,10 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
 
   const records = (car: AutoMatchCar) => {
     setAsked((old) => ({ ...old, [car.id]: true }));
-    api?.dispatch('request_service_records', { carId: car.id, carName: `${car.make} ${car.model}`, statedHistory: car.serviceHistory }, `${copy.askServiceRecords}: ${car.make} ${car.model}`);
+    api?.dispatch('request_service_records', { carId: car.id, carName: autoMatchCarName(car), statedHistory: car.serviceHistory }, `${copy.askServiceRecords}: ${autoMatchCarName(car)}`);
   };
   const testDrive = (car: AutoMatchCar) => {
-    api?.dispatch('request_test_drive', { carId: car.id, carName: `${car.make} ${car.model}`, priceEur: car.priceEur }, `${copy.requestTestDrive}: ${car.make} ${car.model}`);
+    api?.dispatch('request_test_drive', { carId: car.id, carName: autoMatchCarName(car), priceEur: car.priceEur }, `${copy.requestTestDrive}: ${autoMatchCarName(car)}`);
   };
 
   // Everything below is derived from the stored comparison by the shared, generic functions.
@@ -430,7 +434,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const carChange = changes.filter((c) => c.kind === 'replaceCar' || c.kind === 'addCar' || c.kind === 'removeCar').map((c) =>
     c.kind === 'replaceCar' ? fillAutoMatchCopy(copy.replaced, { to: nameOf(c.toCarId), from: nameOf(c.fromCarId) })
       : fillAutoMatchCopy(c.kind === 'addCar' ? copy.added : copy.removed, { car: nameOf(c.carId) }));
-  const noticeText = actionNotice === 'noMatch' ? copy.noMatchingCar : actionNotice === 'full' ? copy.comparisonFull : actionNotice === 'missing' ? copy.missingCar : actionNotice === 'invalid' ? copy.invalidAction : '';
+  const noticeText = actionNotice === 'noMatch' ? copy.noMatchingCar : actionNotice === 'noFuel' ? copy.cannotCompare : actionNotice === 'full' ? copy.comparisonFull : actionNotice === 'missing' ? copy.missingCar : actionNotice === 'invalid' ? copy.invalidAction : '';
   const message = str(node.props.message);
 
   const view = (r: Ranked, index: number) => {
@@ -442,9 +446,9 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
 
   // Chart scale: each car's total minus the baseline car's total, straight lines across the range.
   const baseId = (dragging && frozenBaseline.current && settings.carIds.includes(frozenBaseline.current)) ? frozenBaseline.current : leader?.id ?? '';
-  const base = getAutoMatchCar(baseId);
+  const base = getAutoMatchRaceCar(baseId);
   const perKm = settings.fuelPriceEur * settings.ownershipYears / 100;
-  const diff = (car: AutoMatchCar, km: number) => base ? (car.priceEur - base.priceEur) + km * (car.fuelLPer100 - base.fuelLPer100) * perKm : 0;
+  const diff = (car: AutoMatchRaceCar, km: number) => base ? (car.priceEur - base.priceEur) + km * (car.fuelLPer100 - base.fuelLPer100) * perKm : 0;
   const ends = vehicles.flatMap((car) => [diff(car, AUTO_MATCH_KM_MIN), diff(car, AUTO_MATCH_KM_MAX)]);
   // Headroom keeps the highest line's label clear of the "You" label above the plot.
   const top = Math.max(700, ...ends) * 1.3;
@@ -468,6 +472,8 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const labelled = nearest(edges) ?? nearest(crossovers);
   const summaryLine = note ? `${headline} ${note}` : headline;
   const interactive = Boolean(api) && !isHistory;
+  const why = whyTheseAutoMatchCars(criteria, vehicles);
+  const moreCars = moreAutoMatchCars(criteria, settings.carIds);
 
   return (
     <article ref={rootRef} className="@container/automatch mx-auto w-full max-w-container-lg space-y-4 py-2 font-source-sans-pro text-[14px] leading-normal text-foreground">
@@ -483,6 +489,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
         <section aria-live="polite" className="px-1 pb-0.5">
           <h2 className="m-0 text-[28px] font-normal leading-[1.08] tracking-[-0.035em] [text-wrap:balance] @3xl/automatch:text-[46px]">{headline}</h2>
           {note ? <p className="mt-1.5 text-muted-foreground @3xl/automatch:mt-2 @3xl/automatch:text-base">{note}</p> : null}
+          {why ? <p data-testid="automatch-why" className="mt-1 text-sm text-muted-foreground">{why}</p> : null}
           {carChange.length ? <p role="status" className="mt-1 text-sm text-muted-foreground">{carChange.join(' ')}</p> : null}
         </section>
         {noticeText ? <p role="status" aria-live="polite" className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-base">{noticeText}</p> : null}
@@ -514,11 +521,11 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
                 {labels.map(({ car, top }) => <span key={car.id} className={`absolute left-0 z-[1] bg-muted pr-1 text-[13px] font-semibold leading-[1.15] ${serie(car.id).text}`} style={{ top: pct(top) }}>{car.shortName}</span>)}
                 {kmMoved && prev ? <span className="absolute -top-1.5 bottom-0 -ml-px border-l-2 border-dashed border-muted-foreground/70" style={{ left: pct(X(prev.annualKm)) }} /> : null}
                 {kmMoved && prev && Math.abs(nowX - X(prev.annualKm)) > 33 ? <s className="absolute -top-[26px] -translate-x-1/2 whitespace-nowrap text-[13px] leading-[18px] text-muted-foreground" style={{ left: pct(X(prev.annualKm)) }}>{kmText(prev.annualKm)}</s> : null}
-                {crossovers.map((c) => <span key={`${c.overtakerId}-${c.overtakenId}`} data-testid="automatch-crossover" className={`absolute -ml-[7px] -mt-[7px] box-border h-3.5 w-3.5 rounded-full border-[3px] bg-card ${serie(c.overtakerId).border}`} style={{ left: pct(X(c.km)), top: pct(Y(diff(getAutoMatchCar(c.overtakerId) as AutoMatchCar, c.km))) }} />)}
+                {crossovers.map((c) => <span key={`${c.overtakerId}-${c.overtakenId}`} data-testid="automatch-crossover" className={`absolute -ml-[7px] -mt-[7px] box-border h-3.5 w-3.5 rounded-full border-[3px] bg-card ${serie(c.overtakerId).border}`} style={{ left: pct(X(c.km)), top: pct(Y(diff(getAutoMatchRaceCar(c.overtakerId) as AutoMatchRaceCar, c.km))) }} />)}
                 {labelled ? (() => {
                   const x = X(labelled.km);
-                  const y = Y(diff(getAutoMatchCar(labelled.overtakerId) as AutoMatchCar, labelled.km));
-                  return <span className={`absolute whitespace-nowrap text-[12px] leading-[1.3] @3xl/automatch:text-[13px] ${x > 58 ? '-ml-0 -mt-2 -translate-x-full -translate-y-full text-right' : 'mt-[9px]'}`} style={{ left: pct(x), top: pct(y) }}>
+                  const y = Y(diff(getAutoMatchRaceCar(labelled.overtakerId) as AutoMatchRaceCar, labelled.km));
+                  return <span className={`absolute whitespace-nowrap bg-muted px-1 text-[12px] leading-[1.3] @3xl/automatch:text-[13px] ${x > 58 ? '-mt-2 -translate-x-full -translate-y-full text-right' : 'mt-[9px]'}`} style={{ left: pct(x), top: pct(y) }}>
                     <strong className="block font-semibold">{fillAutoMatchCopy(copy.overtakes, { car: short(labelled.overtakerId) })}</strong>~{kmText(roundAutoMatchKm(labelled.km))} km</span>;
                 })() : null}
                 <span className="absolute -top-1.5 bottom-0 -ml-[1.5px] w-[3px] bg-primary" style={{ left: pct(nowX) }} />
@@ -582,8 +589,8 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
             return <div key={r.car.id} className="-mb-px border-b border-border">
               <button type="button" aria-expanded={isOpen} onClick={() => setOpen((old) => ({ ...old, [r.car.id]: !old[r.car.id] }))}
                 className="flex min-h-[60px] w-full items-center gap-2.5 border-0 bg-transparent px-3.5 py-2 text-left text-sm text-foreground @3xl/automatch:min-h-[72px] @3xl/automatch:gap-[18px] @3xl/automatch:px-7">
-                <CarShape className={`hidden h-[25px] w-[84px] flex-none @3xl/automatch:block ${serie(r.car.id).text}`} />
-                <span className="min-w-0 flex-1"><span className="block text-[16px] font-medium leading-[1.25] @3xl/automatch:text-[19px]">{r.car.make} {r.car.model}</span>
+                <CarShape body={r.car.body} className={`hidden h-[25px] w-[84px] flex-none @3xl/automatch:block ${serie(r.car.id).text}`} />
+                <span className="min-w-0 flex-1"><span className="block text-[16px] font-medium leading-[1.25] @3xl/automatch:text-[19px]">{autoMatchCarName(r.car)}</span>
                   {v.was ? <span className="block text-[13px] font-medium text-[hsl(var(--chart-1))]">{v.was}</span> : null}</span>
                 <span className="text-right @3xl/automatch:flex @3xl/automatch:items-baseline @3xl/automatch:gap-[18px]">
                   <span className="block text-[18px] font-medium leading-[1.2] tracking-[-0.02em] tabular-nums @3xl/automatch:order-2 @3xl/automatch:text-[24px]">{fmtMoney.format(r.total)}</span>
@@ -601,8 +608,23 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
             </div>;
           })}
         </section> : null}
+        {moreCars.length ? <section className="overflow-hidden rounded-[16px] border border-border bg-card">
+          <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen((old) => !old)}
+            className="flex min-h-12 w-full items-center justify-between gap-2.5 border-0 bg-transparent px-3.5 text-left text-sm font-medium text-foreground @3xl/automatch:px-7">
+            <span>{moreCars.length === 1 ? copy.oneMoreMatch : fillAutoMatchCopy(copy.moreMatches, { n: moreCars.length })}</span>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`flex-none text-muted-foreground transition-transform ${moreOpen ? 'rotate-180' : ''}`}><path d="M4 7l5 5 5-5" /></svg>
+          </button>
+          {moreOpen ? <ul data-testid="automatch-more" className="m-0 list-none p-0">
+            {moreCars.map((car) => <li key={car.id} className="flex items-center gap-2.5 border-t border-border px-3.5 py-2.5 @3xl/automatch:px-7">
+              <span className="min-w-0 flex-1"><span className="block text-[15px] font-medium leading-[1.25]">{car.make} {car.model} {car.year}</span>
+                <span className="block text-[13px] text-muted-foreground tabular-nums">{kmText(car.odometerKm)} km · {canRaceAutoMatch(car) ? `${car.fuelLPer100.toFixed(1)} L/100 km` : copy.fuelUseUnknown}</span></span>
+              <span className="text-right"><span className="block font-medium tabular-nums">{fmtMoney.format(car.priceEur)}</span>
+                {car.listingUrl ? <a href={car.listingUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-[13px] text-primary underline underline-offset-[3px]">{copy.viewListing}</a> : null}</span>
+            </li>)}
+          </ul> : null}
+        </section> : null}
         {testDrives.map((carId) => <p key={carId} role="status" className="rounded-[14px] border border-border bg-card p-3 text-base">{AUTO_MATCH_TEST_DRIVE_NOTICE}</p>)}
-        <p className="m-0 text-[12.5px] leading-[1.4] text-muted-foreground">{copy.footnote}</p>
+        <p className="m-0 text-[12.5px] leading-[1.4] text-muted-foreground">{copy.footnote}<br />{copy.officialFigures}</p>
       </>}
     </article>
   );
@@ -614,10 +636,15 @@ function labelFor(kind: Kind): string {
 
 type View = Ranked & { old: Ranked | null; was: string };
 
-const CarShape: FC<{ className: string }> = ({ className }) => (
+const CarShape: FC<{ className: string; body: AutoMatchCar['body'] }> = ({ className, body }) => (
   <svg aria-hidden="true" viewBox="0 0 240 72" className={className}>
-    <path fill="currentColor" d="M9 51c-3-6-1-13 7-16 14-5 31-7 47-8 17-12 34-18 58-18 27 0 43 7 62 19l36 4c10 2 13 8 12 19l-4 3H13z" />
-    <path className="fill-muted" d="M74 27c13-9 26-13 43-13v14zM123 14c21 0 34 5 47 14l-47 0z" />
+    {body === 'suv' ? <>
+      <path fill="currentColor" d="M9 50c-2-9 0-17 8-20 13-4 27-5 41-6C70 11 82 3 98 3h74c14 0 23 8 30 21l22 5c7 3 8 12 7 22l-4 3H13z" />
+      <path className="fill-muted" d="M70 25c9-10 17-15 29-15h13v15zM119 10h32v15h-32zM158 10h13c9 0 15 6 20 15h-33z" />
+    </> : <>
+      <path fill="currentColor" d="M9 51c-3-6-1-13 7-16 14-5 31-7 47-8 17-12 34-18 58-18 27 0 43 7 62 19l36 4c10 2 13 8 12 19l-4 3H13z" />
+      <path className="fill-muted" d="M74 27c13-9 26-13 43-13v14zM123 14c21 0 34 5 47 14l-47 0z" />
+    </>}
     <g className="fill-foreground"><circle cx="54" cy="53" r="14" /><circle cx="187" cy="53" r="14" /></g>
     <g className="fill-border"><circle cx="54" cy="53" r="7" /><circle cx="187" cy="53" r="7" /></g>
   </svg>
@@ -630,7 +657,7 @@ const Facts: FC<{ r: View }> = ({ r }) => {
   return <dl className="m-0 grid grid-cols-3 gap-x-3 gap-y-2.5 @3xl/automatch:gap-4">
     {item(copy.price, fmtMoney.format(car.priceEur))}
     {item(copy.odometer, `${fmtNumber.format(car.odometerKm)} km`)}
-    {item(copy.power, `${car.powerHp} hp`)}
+    {car.powerHp === 'unknown' ? null : item(copy.power, `${car.powerHp} hp`)}
     {item(copy.fuelUse, `${car.fuelLPer100.toFixed(1)} L/100 km`)}
     {item(copy.annualFuelCost, <><span className="mr-1.5 font-semibold">{fmtMoney.format(r.annualFuel)}</span>{r.old && r.old.annualFuel !== r.annualFuel ? <s className="text-[13px] font-normal text-muted-foreground">{fmtMoney.format(r.old.annualFuel)}</s> : null}</>)}
     {item(copy.serviceHistory, history, `font-medium ${car.serviceHistory === 'full' ? '' : 'text-warning'}`)}
@@ -643,9 +670,9 @@ const Hero: FC<{ r: View; serieText: string; years: number; asked: boolean; disa
       <div>
         <span className="inline-block rounded-full bg-primary px-[11px] py-[3px] text-[12.5px] font-medium text-primary-foreground">{copy.lowestTotalCost}</span>
         {r.was ? <span className="ml-2.5 whitespace-nowrap text-[13px] font-medium text-[hsl(var(--chart-1))]">{r.was}</span> : null}
-        <h3 className="mb-0 mt-2 text-[24px] font-normal leading-[1.1] tracking-[-0.03em] @3xl/automatch:mt-3.5 @3xl/automatch:text-[32px]">{r.car.make} {r.car.model}</h3>
+        <h3 className="mb-0 mt-2 text-[24px] font-normal leading-[1.1] tracking-[-0.03em] @3xl/automatch:mt-3.5 @3xl/automatch:text-[32px]">{autoMatchCarName(r.car)}</h3>
       </div>
-      <CarShape className={`h-[31px] w-[104px] flex-none @3xl/automatch:h-[66px] @3xl/automatch:w-[220px] ${serieText}`} />
+      <CarShape body={r.car.body} className={`h-[31px] w-[104px] flex-none @3xl/automatch:h-[66px] @3xl/automatch:w-[220px] ${serieText}`} />
     </div>
     <div>
       <div className="flex items-baseline gap-2.5">
@@ -661,6 +688,7 @@ const Hero: FC<{ r: View; serieText: string; years: number; asked: boolean; disa
       <button type="button" disabled={disabled} onClick={() => onRecords(r.car)} className="min-h-12 flex-1 rounded-[12px] border border-input bg-card px-2 text-sm font-medium text-accent-foreground disabled:opacity-50">
         {asked ? copy.askedDemo : <><span className="@3xl/automatch:hidden">{copy.serviceRecordsShort}</span><span className="hidden @3xl/automatch:inline">{copy.askServiceRecords}</span></>}</button>
     </div>
+    {r.car.listingUrl ? <a href={r.car.listingUrl} target="_blank" rel="noreferrer" className="-my-2 inline-flex min-h-11 items-center self-start text-sm text-primary underline underline-offset-[3px]">{copy.viewListing}</a> : null}
   </section>
 );
 
