@@ -58,6 +58,8 @@ export const AUTO_MATCH_LOCALE = 'en-GB';
 export const AUTO_MATCH_KM_MIN = 5000;
 export const AUTO_MATCH_KM_MAX = 60000;
 export const AUTO_MATCH_KM_STEP = 1000;
+/** Totals closer than this count as "about the same". */
+export const AUTO_MATCH_CLOSE_EUR = 100;
 export const AUTO_MATCH_YEARS_MIN = 1;
 export const AUTO_MATCH_YEARS_MAX = 5;
 
@@ -75,7 +77,41 @@ export interface AutoMatchCopy {
   listingsChecked: string;
   emptyComparison: string;
   costsLeast: string;
-  overtook: string;
+  aboutTheSame: string;
+  tookLead: string;
+  leadsBelow: string;
+  leadsAlways: string;
+  askDistance: string;
+  pullsAhead: string;
+  bothCost: string;
+  slightlyLess: string;
+  keptFor: string;
+  guessed: string;
+  pick15: string;
+  pick40: string;
+  notSure: string;
+  yourCars: string;
+  yourDriving: string;
+  lowest: string;
+  level: string;
+  moreThan: string;
+  lessBy: string;
+  about: string;
+  each: string;
+  youDrive: string;
+  kmAYear: string;
+  playRace: string;
+  stopRace: string;
+  show: string;
+  hide: string;
+  tapToSwap: string;
+  tapToAdd: string;
+  swapIn: string;
+  viewShort: string;
+  keptForLabel: string;
+  withDieselAt: string;
+  aLitre: string;
+  askRecordsShort: string;
   lessThan: string;
   onlyCar: string;
   oneYear: string;
@@ -92,26 +128,13 @@ export interface AutoMatchCopy {
   moreMatches: string;
   fuelUseUnknown: string;
   cannotCompare: string;
-  chartTitle: string;
-  chartSubtitle: string;
-  distanceLabel: string;
   distanceValue: string;
-  you: string;
-  typeDistance: string;
   distanceField: string;
-  distanceRange: string;
   distanceError: string;
-  update: string;
-  cancel: string;
   overtakes: string;
   cheapestByDistance: string;
-  zoneCheapest: string;
-  axisStart: string;
-  axisEnd: string;
   fuelPrice: string;
   ownershipYears: string;
-  less: string;
-  more: string;
   price: string;
   odometer: string;
   power: string;
@@ -130,10 +153,8 @@ export interface AutoMatchCopy {
   requestTestDrive: string;
   testDriveShort: string;
   askServiceRecords: string;
-  serviceRecordsShort: string;
   askedDemo: string;
   was: string;
-  otherCars: string;
   undo: string;
   changed: string;
   viewListing: string;
@@ -151,8 +172,42 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   listingsChecked: 'Listings checked',
   emptyComparison: 'No cars are in this comparison yet. Tell me which cars you would like to compare.',
   costsLeast: 'The {car} costs least at {km} km a year.',
-  overtook: 'The {car} overtook the {other} at ~{km} km.',
-  lessThan: '{amount} less than the {car} over {years}.',
+  aboutTheSame: 'The {car} and the {other} cost about the same.',
+  tookLead: 'The {car} took the lead at {km} km.',
+  leadsBelow: 'The {car} leads below {km} km.',
+  leadsAlways: 'The {car} leads at every distance.',
+  askDistance: 'How far do you drive in a year?',
+  pullsAhead: 'The car that pulls ahead costs you least.',
+  bothCost: 'Both cost {amount} at {km} km a year, kept for {years}.',
+  slightlyLess: 'The {car} is {amount} less at {km} km a year, kept for {years}.',
+  keptFor: '{amount} at {km} km a year, kept for {years}.',
+  guessed: 'We started with 15,000 km. Drag to change it.',
+  pick15: '15,000 km',
+  pick40: '40,000 km',
+  notSure: 'Not sure',
+  yourCars: 'Your cars',
+  yourDriving: 'Your driving',
+  lowest: 'Lowest',
+  level: 'Level',
+  moreThan: '{amount} more',
+  lessBy: '{amount} less',
+  about: 'About',
+  each: '{amount} each',
+  youDrive: 'You drive',
+  kmAYear: 'km a year',
+  playRace: 'Play the race from 5,000 to 60,000 km',
+  stopRace: 'Stop the race',
+  show: 'Show',
+  hide: 'Hide',
+  tapToSwap: 'Tap a car to swap it for the {car}.',
+  tapToAdd: 'Tap a car to add it.',
+  swapIn: 'Swap in the {car}',
+  viewShort: 'View',
+  keptForLabel: 'Kept for',
+  withDieselAt: 'with diesel at',
+  aLitre: 'a litre.',
+  askRecordsShort: 'Ask for records',
+  lessThan: '{amount} less than the {car} at {km} km a year, kept for {years}.',
   onlyCar: 'The {car} at {km} km a year.',
   oneYear: '1 year',
   manyYears: '{n} years',
@@ -168,26 +223,13 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   moreMatches: '{n} more cars match',
   fuelUseUnknown: 'Fuel use unknown',
   cannotCompare: 'That car has no official fuel figure, so its total cost cannot be compared.',
-  chartTitle: 'Drag to change your distance',
-  chartSubtitle: 'Total cost compared with the {car}',
-  distanceLabel: 'Distance a year. Drag along the chart',
   distanceValue: '{km} km a year. {summary}',
-  you: 'You, {km}',
-  typeDistance: 'You drive {km} km a year. Type a distance',
   distanceField: 'Distance a year',
-  distanceRange: '5,000 to 60,000',
-  distanceError: 'Use 5,000 to 60,000',
-  update: 'Update',
-  cancel: 'Cancel',
+  distanceError: 'Use 5,000 to 60,000 km.',
   overtakes: '{car} overtakes',
   cheapestByDistance: 'Cheapest car by distance',
-  zoneCheapest: '{car} cheapest',
-  axisStart: '5,000',
-  axisEnd: '60,000 km a year',
   fuelPrice: 'Diesel, a litre',
   ownershipYears: 'Years you keep it',
-  less: 'Less: {what}',
-  more: 'More: {what}',
   price: 'Price',
   odometer: 'Mileage',
   power: 'Power',
@@ -206,10 +248,8 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   requestTestDrive: 'Request a test drive',
   testDriveShort: 'Test drive',
   askServiceRecords: 'Ask for service records',
-  serviceRecordsShort: 'Service records',
   askedDemo: 'Asked, demo only',
   was: 'was {rank}',
-  otherCars: 'Other cars',
   undo: 'Undo',
   changed: 'Updated value',
   viewListing: 'View listing',
@@ -275,6 +315,12 @@ export function readAutoMatchCriteria(value: unknown): AutoMatchCriteria {
 
 const makeKey = (make: string) => make.trim().toLowerCase().replace(/^mercedes$/, 'mercedes-benz').replace(/^vw$/, 'volkswagen');
 const shortMake = (make: string) => makeKey(make) === 'mercedes-benz' ? 'Mercedes' : make;
+
+/** Make and short name, for the race lanes: "BMW X1 2016". */
+export function autoMatchLaneName(car: AutoMatchCar): string {
+  const make = shortMake(car.make);
+  return car.shortName.startsWith(make) ? car.shortName : `${make} ${car.shortName}`;
+}
 
 export function matchesAutoMatchCriteria(car: AutoMatchCar, c: AutoMatchCriteria): boolean {
   return !(c.makes && !c.makes.some((make) => makeKey(make) === makeKey(car.make))) &&

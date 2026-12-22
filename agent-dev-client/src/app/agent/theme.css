@@ -34,17 +34,17 @@
  */
 
 /*
- * AutoMatch palette from the C2 design (design-reference/): olive brand,
- * sage surfaces, blue for the demo banner and focus, and three chart series.
+ * AutoMatch palette from the Claude Design file "AutoMatch main screen": olive
+ * brand, sage surfaces, blue for the demo banner and focus, and three car colours.
  * The agent's appearance is fixed to light (site-config.ts), so only the
  * light theme is overridden; the dark theme keeps the platform defaults.
  */
 html:root.light {
   --background: 75 29% 97%; /* #f9faf6 page */
   --foreground: 140 10% 18%; /* #2a332d ink */
-  --primary: 108 23% 29%; /* #3f5a38 olive: buttons, badges, the distance marker */
+  --primary: 108 23% 29%; /* #3f5a38 olive: buttons, badges, the slider */
   --primary-foreground: 0 0% 100%;
-  --muted: 76 35% 92%; /* #edf1e2 chart panel */
+  --muted: 76 35% 92%; /* #edf1e2 race panel */
   --muted-foreground: 109 10% 32%; /* #4d5a4a secondary text */
   --accent: 78 30% 89%; /* #e6ebda chips, visitor bubble */
   --accent-hover: 78 25% 84%;
@@ -54,7 +54,7 @@ html:root.light {
   --ring: 226 75% 49%; /* #1f4adc focus outline */
   --warning: 28 77% 31%; /* #8a4b12 unknown or partial service history */
   --chart-1: 226 75% 49%; /* #1f4adc first car, demo banner */
-  --chart-2: 140 10% 18%; /* #2a332d second car */
+  --chart-2: 6 70% 56%; /* #dd5242 second car */
   --chart-3: 86 20% 44%; /* #74885a third car */
   --voice-wave-listening: 86 20% 44%;
   --voice-wave-speaking: 108 23% 29%;
