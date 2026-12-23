@@ -171,6 +171,18 @@ export interface AutoMatchCopy {
   added: string;
   removed: string;
   replaced: string;
+  change: string;
+  welcomeName: string;
+  welcomeTitle: string;
+  welcomeText: string;
+  welcomeStep1: string;
+  welcomeStep2: string;
+  welcomeStep3: string;
+  lookingFor: string;
+  lookingForYours: string;
+  checkingCars: string;
+  carsMatch: string;
+  oneCarMatches: string;
 }
 
 /** All card and fallback wording, English only. Placeholders in braces are filled by code. */
@@ -270,7 +282,36 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   added: '{car} added to the comparison.',
   removed: '{car} removed from the comparison.',
   replaced: '{to} replaced the {from}.',
+  change: 'Change',
+  welcomeName: 'AutoMatch',
+  welcomeTitle: 'Race used cars on what they really cost.',
+  welcomeText: '{n} used cars from a dealer in Prizren, compared by price plus fuel.',
+  welcomeStep1: 'Say what you want.',
+  welcomeStep2: 'I pick up to three.',
+  welcomeStep3: 'They race on total cost, at the distance you drive.',
+  lookingFor: 'Looking for {wishes}.',
+  lookingForYours: 'Looking for your cars.',
+  checkingCars: 'Checking {n} cars.',
+  carsMatch: '{found} of {n} cars match.',
+  oneCarMatches: '1 of {n} cars matches.',
 };
+
+/** The two lines on each road sign of the welcome scene. */
+export const AUTO_MATCH_WELCOME_SIGNS = [['Say what', 'you want'], ['I pick up', 'to three'], ['They race', 'on cost']] as const;
+
+export interface AutoMatchExample {
+  /** The chip's text, sent to the agent as the visitor's message. */
+  label: string;
+  /** The same wishes in "Looking for ...", and as filters for the count and plates shown while the agent works. */
+  wishes: string;
+  criteria: AutoMatchCriteria;
+}
+
+export const AUTO_MATCH_EXAMPLES: readonly AutoMatchExample[] = [
+  { label: 'German premium under €19,000', wishes: 'German premium, up to €19,000', criteria: { makes: ['BMW', 'Mercedes-Benz', 'Audi'], budgetEur: 19000 } },
+  { label: 'SUV under €20,000', wishes: 'SUVs, up to €20,000', criteria: { bodyType: 'suv', budgetEur: 20000 } },
+  { label: 'Volkswagen', wishes: 'Volkswagen', criteria: { makes: ['Volkswagen'] } },
+];
 
 /** Fills `{name}` placeholders in a copy string. */
 export function fillAutoMatchCopy(template: string, values: Record<string, string | number>): string {

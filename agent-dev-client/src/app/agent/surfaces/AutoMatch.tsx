@@ -1,10 +1,13 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type FC, type FormEvent, type KeyboardEvent } from 'react';
+import { observer } from 'mobx-react-lite';
 import type { A2uiNodeViewProps } from '@/app/lib/a2ui/catalog.tsx';
 import { A2uiSurfaceContext } from '@/app/lib/a2ui/surface-context.ts';
 import { stageFieldDraft } from '@/app/lib/a2ui/field-draft.ts';
 import { str } from '@/app/lib/a2ui/props.ts';
 import { SurfaceHeader } from '@/app/lib/a2ui/blocks/SurfaceHeader.tsx';
 import { LazyMarkdown } from '@/app/lib/components/LazyMarkdown';
+import { useMessagingStore } from '@/app/lib/hooks';
+import { WelcomeScene, riseIn, type CardStage } from '../automatch/WelcomeScene.tsx';
 import { PAINT, RaceCar, Scenery, nose, roll, useRace } from '../automatch/RaceWorld.tsx';
 import {
   AUTO_MATCH_CATALOG,
@@ -40,6 +43,7 @@ import {
   summariseAutoMatch,
   whyTheseAutoMatchCars,
   type AutoMatchCar,
+  type AutoMatchExample,
   type AutoMatchRaceCar,
 } from '../../../../../shared/automatch.ts';
 
@@ -146,8 +150,16 @@ const yearsText = (years: number) => years === 1 ? copy.oneYear : fillAutoMatchC
 const kmText = (km: number) => fmtNumber.format(km);
 const shortName = (carId: string) => getAutoMatchCar(carId)?.shortName ?? '';
 
+/** True while the agent is answering something the visitor said, not its own hidden opening request. */
+function useAnswering(): boolean {
+  const store = useMessagingStore();
+  if (!store.userRequestPending) return false;
+  const asked = (store.contents as readonly { role?: string; hidden?: boolean }[]).filter((item) => item.role === 'user').pop();
+  return Boolean(asked) && !asked?.hidden;
+}
+
 /** One persistent response surface; all live data and arithmetic are code-owned. */
-export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
+export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   const api = useContext(A2uiSurfaceContext);
   const rootRef = useRef<HTMLElement | null>(null);
   const incomingIds = safeIds(node.props.carIds);
@@ -187,6 +199,42 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   /** The shopper said "Not sure", so the distance is ours, not theirs. */
   const [guessed, setGuessed] = useState(false);
   const draggingRef = useRef(false);
+
+  // The welcome scene is the card's home until a request has changed the comparison, and again after "Change".
+  // The agent's opening example runs no action, so it does not count as a request.
+  const answering = useAnswering();
+  const [away, setAway] = useState(false);
+  const [example, setExample] = useState<AutoMatchExample | null>(null);
+  const raced = useRef(false);
+  if (!isHistory && (chosen || changes.length > 0 || testDrives.length > 0 ||
+    (typeof api?.getValue('/comparison/actionFingerprint') === 'string' && !actionNotice))) raced.current = true;
+  const atHome = active && !isHistory && (away || !raced.current);
+  const looking = atHome && (answering || example !== null);
+  const wasAnswering = useRef(false);
+  /** The agent's message when the visitor last asked something, so only a newer one is shown as the answer. */
+  const messageBefore = useRef<string | null>(null);
+  useEffect(() => {
+    if (answering && !wasAnswering.current) messageBefore.current = str(node.props.message);
+    if (!answering && wasAnswering.current) {
+      setExample(null);
+      // The same search again gives the same card: nothing changes, but it is still the answer.
+      if (actionList.length && !actionNotice) setAway(false);
+    }
+    wasAnswering.current = answering;
+  }, [answering]);
+  useEffect(() => {
+    if (!example || answering) return;
+    // The message never left, for example because the connection dropped.
+    const timer = setTimeout(() => setExample(null), 10000);
+    return () => clearTimeout(timer);
+  }, [example, answering]);
+  const askExample = (picked: AutoMatchExample) => {
+    if (!api || looking) return;
+    messageBefore.current = str(node.props.message);
+    setExample(picked);
+    api.sendIntent(picked.label);
+  };
+  const goHome = () => { messageBefore.current = null; setAway(true); };
   /** The change in progress: one whole drag, or a burst of key presses, is one undo step. */
   const gesture = useRef<{ start: Settings; at: number; pointer: boolean } | null>(null);
 
@@ -315,11 +363,13 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
       api.setValue(pathFor.fuelPriceEur, next.fuelPriceEur);
       api.setValue(pathFor.ownershipYears, next.ownershipYears);
       if (distanceGiven) { api.setValue(CHOSEN_PATH, true); setGuessed(false); }
+      if (!notice || nextChanges.length || distanceGiven) setAway(false);
       if (nextChanges.length) {
         // The first distance starts the race: there is no earlier result to cross out or go back to.
         const starts = distanceGiven && !chosen;
         api.setValue('/comparison/lastChanges', (starts ? nextChanges.filter((c) => c.carId || c.toCarId || c.toIds) : nextChanges).slice(-5));
-        setUndo((stack) => starts ? [] : [...stack, before].slice(-20));
+        // The opening example is never shown, so the first search has nothing to go back to either.
+        setUndo((stack) => starts || !raced.current ? [] : [...stack, before].slice(-20));
       }
       api.setValue('/comparison/actionNotice', notice);
       api.setValue('/comparison/testDriveResults', nextTestDrives);
@@ -444,10 +494,10 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
   const headline = str(node.props.headline);
   const interactive = Boolean(api) && !isHistory;
 
-  return (
-    <article ref={rootRef} className="@container/automatch mx-auto w-full max-w-container-lg space-y-4 py-2 font-source-sans-pro text-[14px] leading-normal text-foreground">
-      <p role="note" translate="no" className="-mx-1 rounded-md bg-[hsl(var(--chart-1))] px-4 py-1.5 text-center text-[12.5px] leading-snug text-white [text-wrap:balance] @3xl/automatch:py-2.5">{AUTO_MATCH_DEMO_LABEL}</p>
-      {message ? <div className="stage-md max-w-prose text-[15px] leading-relaxed text-foreground/85"><LazyMarkdown text={message} /></div> : null}
+  const answer = atHome && !looking && messageBefore.current !== null && message !== messageBefore.current ? message || noticeText : '';
+  const card = (stage: CardStage | null) => (
+    <div className="space-y-4">
+      {message ? <div className="stage-md relative z-[3] max-w-prose text-[15px] leading-relaxed text-foreground/85" style={riseIn(stage, 0.3)}><LazyMarkdown text={message} /></div> : null}
       {!active || !vehicles.length ? <>
         {headline && !active ? <SurfaceHeader title={headline} /> : null}
         {active && !moreCars.length ? <p className="text-base">{copy.emptyComparison}</p> : null}
@@ -461,16 +511,24 @@ export const AutoMatch: FC<A2uiNodeViewProps> = ({ node }) => {
         {active && noticeText ? <p role="status" aria-live="polite" className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-base">{noticeText}</p> : null}
         {active && undo.length && interactive ? <button type="button" onClick={undoLast} className={LINK}>{copy.undo}</button> : null}
       </> : <>
-        <World settings={settings} chosen={chosen} guessed={guessed} vehicles={vehicles} prev={previousOf(settings, changes)} why={whyTheseAutoMatchCars(criteria, vehicles)}
+        <World settings={settings} chosen={chosen && !stage?.landing} guessed={guessed} vehicles={vehicles} stage={stage} onChange={goHome} prev={previousOf(settings, changes)} why={whyTheseAutoMatchCars(criteria, vehicles)}
           status={carChange.join(' ')} notice={noticeText} moreCars={moreCars} searchKey={searchKey} lastPlaced={lastPlaced} asked={asked} interactive={interactive} hasApi={Boolean(api)} dragging={dragging}
           onKm={(km, mode) => { setGuessed(false); applySetting('annualKm', km, mode === 'keys' && draggingRef.current ? 'drag' : mode); }} onSetting={applySetting} onChoose={chooseKm} onDragStart={beginDrag} onDragEnd={endDrag} onSync={syncNow}
           onUndo={undo.length ? undoLast : null} onSwap={swapIn} onRecords={records} onTestDrive={testDrive} />
         {testDrives.map((carId) => <p key={carId} role="status" className="rounded-[14px] border border-border bg-card p-3 text-base">{AUTO_MATCH_TEST_DRIVE_NOTICE}</p>)}
       </>}
-      <p className="m-0 text-[13px] text-muted-foreground">{AUTO_MATCH_DEALERSHIP_NAME} · {copy.listingsChecked} {formatAutoMatchListingDate()}</p>
+      <p className="m-0 text-[13px] text-muted-foreground" style={riseIn(stage, 0.6)}>{AUTO_MATCH_DEALERSHIP_NAME} · {copy.listingsChecked} {formatAutoMatchListingDate()}</p>
+    </div>
+  );
+
+  return (
+    <article ref={rootRef} className="@container/automatch mx-auto w-full max-w-container-lg space-y-4 py-2 font-source-sans-pro text-[14px] leading-normal text-foreground">
+      <p role="note" translate="no" className="rounded-md bg-[hsl(var(--chart-1))] px-4 py-1.5 text-center text-[12.5px] leading-snug text-white [text-wrap:balance] @3xl/automatch:py-2.5">{AUTO_MATCH_DEMO_LABEL}</p>
+      {active ? <WelcomeScene goal={looking ? 'look' : atHome ? 'home' : 'card'} example={example} cars={vehicles} answer={answer} disabled={!interactive} onExample={askExample}>{card}</WelcomeScene>
+        : card(null)}
     </article>
   );
-};
+});
 
 function labelFor(kind: Kind): string {
   return kind === 'annualKm' ? copy.distanceField : kind === 'fuelPriceEur' ? copy.fuelPrice : copy.ownershipYears;
@@ -481,6 +539,9 @@ interface WorldProps {
   chosen: boolean;
   guessed: boolean;
   vehicles: AutoMatchRaceCar[];
+  /** Set while the welcome scene turns into this card, and after it. */
+  stage: CardStage | null;
+  onChange: () => void;
   prev: Settings | null;
   why: string;
   status: string;
@@ -614,7 +675,9 @@ const World: FC<WorldProps> = (p) => {
   const nearest = [...turns].sort((a, b) => near(b.km, 950) - near(a.km, 950))[0];
   const level = wide && chosen && nearest && !open ? near(nearest.km, 950) : 0;
   const levelLanes = level > 0.01 ? now.slice(0, 2).map((r) => settings.carIds.indexOf(r.car.id)) : [];
-  const dash = `${(chosen ? -(view * ROLL) - drive * 90 : 0).toFixed(1)}px 0`;
+  /** Road already travelled: the scenery goes on from where the welcome scene left it. */
+  const road = (chosen ? view : AUTO_MATCH_KM_MIN) * ROLL + (p.stage?.road ?? 0);
+  const dash = `${(-road - (chosen ? drive * 90 : 0)).toFixed(1)}px 0`;
 
   const split = zones.map((z, i) => {
     const from = i ? `calc(${(share(z.fromKm) * 100).toFixed(2)}% + 2px)` : '0%';
@@ -638,7 +701,7 @@ const World: FC<WorldProps> = (p) => {
   };
 
   const undoButton = onUndo && interactive ? <button type="button" onClick={() => { race.stop(); onUndo(); }} className={`${LINK} flex-none`}>{copy.undo}</button> : null;
-  const actions = chosen ? <div className={wide ? 'flex w-[210px] flex-none flex-col gap-2' : 'flex gap-2'}>
+  const actions = chosen ? <div className={`flex flex-none gap-2 ${wide ? '' : 'relative z-[3]'}`} style={wide ? undefined : riseIn(p.stage, 0.5)}>
     <button type="button" disabled={!p.hasApi} onClick={() => p.onRecords(lead.car)} aria-label={`${copy.askServiceRecords}: ${autoMatchCarName(lead.car)}`} className="min-h-12 flex-1 whitespace-nowrap rounded-[12px] border-0 bg-primary px-3 text-[15px] font-medium text-primary-foreground disabled:opacity-50">
       {p.asked[lead.car.id] ? copy.askedDemo : wide ? copy.askServiceRecords : copy.askRecordsShort}</button>
     <button type="button" disabled={!p.hasApi} onClick={() => p.onTestDrive(lead.car)} aria-label={`${copy.requestTestDrive}: ${autoMatchCarName(lead.car)}`} className="min-h-12 flex-1 whitespace-nowrap rounded-[12px] border border-input bg-card px-3 text-[15px] font-medium text-accent-foreground disabled:opacity-50">
@@ -673,19 +736,25 @@ const World: FC<WorldProps> = (p) => {
   const fuelPrices = [...new Set([...FUEL_PRICES, fuelPriceEur])].sort((a, b) => a - b);
 
   return <>
-    <header className="flex items-end justify-between gap-7">
-      <section aria-live={race.playing || p.dragging ? 'off' : 'polite'} className="min-w-0">
-        <h2 className="m-0 text-[31px] font-normal leading-[1.08] tracking-[-0.035em] [text-wrap:balance] @3xl/automatch:text-[39px]">{headline}</h2>
-        <p data-testid="automatch-note" className="mb-0 mt-2 text-[16px] leading-normal text-muted-foreground [text-wrap:pretty]">{note}</p>
-      </section>
-      {wide ? actions : null}
+    <header className="relative z-[3]" style={riseIn(p.stage, 0.3)}>
+      <h2 aria-live={race.playing || p.dragging ? 'off' : 'polite'} className="m-0 text-[31px] font-normal leading-[1.08] tracking-[-0.035em] [text-wrap:balance] @3xl/automatch:text-[39px]">{headline}</h2>
+      <div className="mt-2 flex flex-wrap items-start justify-between gap-x-7 gap-y-2 @3xl/automatch:mt-2.5 @3xl/automatch:min-h-12 @3xl/automatch:flex-nowrap">
+        {chosen || wide ? <p data-testid="automatch-note" aria-live={race.playing || p.dragging ? 'off' : 'polite'} className="m-0 min-w-0 flex-1 text-[15px] leading-normal text-muted-foreground [text-wrap:pretty] @3xl/automatch:text-[16px]">{note}</p> : null}
+        {wide ? actions : null}
+        {chosen ? null : <div className="flex flex-none flex-wrap items-center gap-2">
+          {([[copy.pick15, 15000, true], [copy.pick40, 40000, true], [copy.notSure, 15000, false]] as const).map(([label, km, sure]) =>
+            <button key={label} type="button" disabled={!interactive} onClick={() => p.onChoose(km, sure)} className={`min-h-12 whitespace-nowrap rounded-full border-0 px-[15px] text-[15px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50 ${sure ? 'bg-primary text-primary-foreground' : 'bg-accent text-accent-foreground'}`}>{label}</button>)}
+          {undoButton}
+        </div>}
+      </div>
     </header>
     {p.notice ? <p role="status" aria-live="polite" className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-base">{p.notice}</p> : null}
     <div>
-      {p.why ? <p data-testid="automatch-why" className="mb-2 mt-0 text-sm font-medium text-muted-foreground">{p.why}</p> : null}
+      {p.why ? <p className="relative z-[3] mb-2 mt-0 text-sm font-medium text-muted-foreground" style={riseIn(p.stage, 0.38)}><span data-testid="automatch-why">{p.why}</span>{' '}
+        {interactive ? <button type="button" onClick={() => { race.stop(); p.onChange(); }} className="-my-3 min-h-11 border-0 bg-transparent px-0.5 text-sm font-medium text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">{copy.change}</button> : null}</p> : null}
       <div ref={boxRef} className="overflow-hidden rounded-[16px] border border-border bg-muted @3xl/automatch:rounded-[20px]">
-        <section aria-label={copy.yourCars} className="relative overflow-hidden bg-[#38453b] text-white">
-          <Scenery road={chosen ? view * ROLL : 0}>
+        <section aria-label={copy.yourCars} data-scene-road className={`relative overflow-hidden bg-[#38453b] text-white ${p.stage?.covered ? 'invisible' : ''}`}>
+          <Scenery road={road}>
             {posts.map((km) => <span key={km} className="absolute bottom-0 flex -translate-x-1/2 flex-col items-center" style={{ left: `calc(${roadAt(km)})` }}>
               <span className="whitespace-nowrap rounded bg-white px-1.5 py-px text-[11.5px] font-medium leading-4 text-foreground">{kmText(km)}</span><span className="h-2 w-[3px] bg-white" /></span>)}
             {signs.map((s) => <span key={s.km} data-testid="automatch-sign">
@@ -715,17 +784,17 @@ const World: FC<WorldProps> = (p) => {
                     <button {...toggle} style={{ width: LABEL_PX }} className={`min-h-14 flex-none border-0 bg-transparent p-0 text-left text-white ${focus}`}>
                       <span className="flex items-center gap-2 pr-2 text-[15.5px] font-medium leading-[21px]">{autoMatchLaneName(car)}{chevron}</span>
                       <span className="flex items-center gap-2">{total}{extra}{lowest}{was}</span></button>
-                    <div className="relative h-[52px] flex-1">{gapText}{vehicle}</div>
+                    <div data-scene-car={carWidth} className="relative h-[52px] flex-1">{gapText}{vehicle}</div>
                   </div> : <>
                     <button {...toggle} className={`flex min-h-12 w-full items-center gap-[7px] border-0 bg-transparent p-0 text-left text-white ${focus}`}>
                       <span className="min-w-0"><span className="flex items-center gap-[7px] text-[15.5px] font-medium leading-[1.25]">{autoMatchLaneName(car)}{chevron}</span>
                         {lowest || was ? <span className="mt-0.5 flex items-center gap-[7px]">{lowest}{was}</span> : null}</span>
                       <span className="ml-auto flex flex-none flex-col items-end">{total}{extra}</span></button>
-                    <div className="relative h-8">{signs.map((s) => flag(s, s.inner, '-top-0.5 h-11'))}{gapText}{vehicle}</div>
+                    <div data-scene-car={carWidth} className="relative h-8">{signs.map((s) => flag(s, s.inner, '-top-0.5 h-11'))}{gapText}{vehicle}</div>
                   </>}
                   {isOpen ? <Details car={car} annualFuel={chosen ? r.annualFuel : null} asked={Boolean(p.asked[car.id])} disabled={!p.hasApi} onRecords={p.onRecords} onTestDrive={p.onTestDrive} /> : null}
                 </div>
-                {i < lanes.length - 1 ? <div aria-hidden="true" className="h-[3px] bg-[linear-gradient(90deg,rgba(255,255,255,0.75)_50%,transparent_50%)] bg-[length:52px_3px]" style={{ backgroundPosition: dash }} /> : null}
+                {i < lanes.length - 1 ? <div aria-hidden="true" data-scene-line className="h-[3px] bg-[linear-gradient(90deg,rgba(255,255,255,0.75)_50%,transparent_50%)] bg-[length:52px_3px]" style={{ backgroundPosition: dash }} /> : null}
               </div>;
             })}
             {levelLanes.length === 2 ? <div aria-hidden="true" className="pointer-events-none absolute right-[7px] -translate-y-1/2 whitespace-nowrap rounded-lg bg-white px-[9px] py-[5px] text-center text-[12.5px] font-medium leading-[15px] text-foreground" style={{ top: (levelLanes[0] + levelLanes[1] + 1) / 2 * 71, opacity: level.toFixed(3) }}>
@@ -752,11 +821,7 @@ const World: FC<WorldProps> = (p) => {
       {p.status ? <p role="status" className="mb-0 mt-2 text-sm text-muted-foreground">{p.status}</p> : null}
     </div>
     {wide ? null : actions}
-    {!chosen ? <div className="flex flex-wrap items-center gap-2">
-      {([[copy.pick15, 15000, true], [copy.pick40, 40000, true], [copy.notSure, 15000, false]] as const).map(([label, km, sure]) =>
-        <button key={label} type="button" disabled={!interactive} onClick={() => p.onChoose(km, sure)} className="min-h-12 whitespace-nowrap rounded-full border-0 bg-accent px-[15px] text-[15px] font-medium text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50">{label}</button>)}
-      {undoButton}
-    </div> : <p className="m-0 text-[14px] leading-[1.6] text-muted-foreground">
+    {!chosen ? null : <p className="relative z-[3] m-0 text-[14px] leading-[1.6] text-muted-foreground" style={riseIn(p.stage, 0.55)}>
       {copy.keptForLabel} <Picker label={copy.ownershipYears} value={ownershipYears} disabled={!interactive} options={YEARS.map((n) => [n, yearsText(n)])} onPick={(v) => { race.stop(); p.onSetting('ownershipYears', v); }} />{' '}
       {copy.withDieselAt} <Picker label={copy.fuelPrice} value={fuelPriceEur} disabled={!interactive} options={fuelPrices.map((n) => [n, `€${fmtFuelPrice.format(n)}`])} onPick={(v) => { race.stop(); p.onSetting('fuelPriceEur', v); }} />{' '}
       {copy.aLitre} {copy.footnote} {copy.officialFigures}</p>}

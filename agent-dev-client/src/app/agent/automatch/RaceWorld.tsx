@@ -47,13 +47,17 @@ const NearHills = memo(() => <Tiles><path fill="#abc793" d={NEAR_HILLS} />
 const Trees = memo(() => <Tiles><path fill="#8fb277" d={GROUND} />
   {PLANTS.map((p) => <g key={p.d} fill={p.dark ? '#6f9159' : '#7fa267'}><path d={p.d} />{p.crown ? <ellipse cx={p.crown[0]} cy={p.crown[1]} rx={p.crown[2]} ry={p.crown[3]} /> : null}</g>)}</Tiles>);
 
-/** Sky, hills, houses and trees. Each layer passes at its own speed, tied to the distance. */
+/** Hills, houses and trees. Each layer passes at its own speed, tied to the distance. */
+export const Landscape: FC<{ road: number; clouds?: number }> = ({ road, clouds = 1 }) => <>
+  {clouds > 0 ? <div style={{ opacity: clouds }}><Layer shift={road * 0.04}><Clouds /></Layer></div> : null}
+  <Layer shift={road * 0.1}><FarHills /></Layer>
+  <Layer shift={road * 0.24}><NearHills /></Layer>
+  <Layer shift={road * 0.5}><Trees /></Layer>
+</>;
+
 export const Scenery: FC<{ road: number; children?: ReactNode }> = ({ road, children }) => (
   <div aria-hidden="true" className="relative h-20 overflow-hidden bg-[linear-gradient(#aecbf4,#eef2e4_78%)]">
-    <Layer shift={road * 0.04}><Clouds /></Layer>
-    <Layer shift={road * 0.1}><FarHills /></Layer>
-    <Layer shift={road * 0.24}><NearHills /></Layer>
-    <Layer shift={road * 0.5}><Trees /></Layer>
+    <Landscape road={road} />
     {children}
   </div>
 );
@@ -120,7 +124,7 @@ export interface Race {
   stop: () => void;
 }
 
-const canAnimate = () => typeof requestAnimationFrame === 'function' &&
+export const canAnimate = () => typeof requestAnimationFrame === 'function' &&
   !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 /**
