@@ -8,7 +8,7 @@ import { SurfaceHeader } from '@/app/lib/a2ui/blocks/SurfaceHeader.tsx';
 import { LazyMarkdown } from '@/app/lib/components/LazyMarkdown';
 import { useMessagingStore } from '@/app/lib/hooks';
 import { WelcomeScene, riseIn, type CardStage } from '../automatch/WelcomeScene.tsx';
-import { GhostCar, PAINT, RaceCar, Scenery, nose, roll, useRace } from '../automatch/RaceWorld.tsx';
+import { GhostCar, PAINT, RaceCar, Scenery, canAnimate, nose, roll, useRace } from '../automatch/RaceWorld.tsx';
 import {
   AUTO_MATCH_CATALOG,
   AUTO_MATCH_CLOSE_EUR,
@@ -167,6 +167,33 @@ function useVisitorActed(): boolean {
     (store.contents as readonly { role?: string; hidden?: boolean }[]).some((item) => item.role === 'user' && !item.hidden);
 }
 
+/**
+ * Brings the top of the card back into view once for each new answer. The stage only does this when it
+ * changes page, and every AutoMatch answer updates the same page.
+ */
+function useShowAnswer(root: { current: HTMLElement | null }, message: string, answering: boolean, live: boolean): void {
+  const voiceId = useMessagingStore().voiceAcceptedResponseId;
+  const waiting = useRef(false);
+  const shown = useRef(message);
+  const show = () => {
+    waiting.current = false;
+    const card = root.current;
+    if (!live || !card || card.getBoundingClientRect().top >= 0) return;
+    card.scrollIntoView({ block: 'start', behavior: canAnimate() ? 'smooth' : 'auto' });
+  };
+  useEffect(() => { if (voiceId) waiting.current = true; }, [voiceId]);
+  useEffect(() => {
+    if (answering) waiting.current = true;
+    // The answer can have the same words as the last one.
+    else if (waiting.current && !voiceId) show();
+  }, [answering]);
+  useEffect(() => {
+    if (!message || message === shown.current) return;
+    shown.current = message;
+    if (waiting.current) show();
+  }, [message]);
+}
+
 /** One persistent response surface; all live data and arithmetic are code-owned. */
 export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   const api = useContext(A2uiSurfaceContext);
@@ -208,6 +235,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   // Actions the agent sends with its greeting are not a request, so they are never applied.
   const answering = useAnswering();
   const visitorActed = useVisitorActed();
+  useShowAnswer(rootRef, str(node.props.message), answering, !isHistory);
   const greetingKey = useRef('');
   const [away, setAway] = useState(false);
   const [example, setExample] = useState<AutoMatchExample | null>(null);
@@ -529,7 +557,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   );
 
   return (
-    <article ref={rootRef} className={`@container/automatch mx-auto w-full max-w-container-lg space-y-4 pt-2 ${atHome ? 'pb-2' : 'pb-16'} font-source-sans-pro text-[14px] leading-normal text-foreground`}>
+    <article ref={rootRef} className={`@container/automatch mx-auto scroll-mt-8 w-full max-w-container-lg space-y-4 pt-2 ${atHome ? 'pb-2' : 'pb-16'} font-source-sans-pro text-[14px] leading-normal text-foreground`}>
       <p role="note" translate="no" className="rounded-md bg-[hsl(var(--chart-1))] px-4 py-1.5 text-center text-[12.5px] leading-snug text-white [text-wrap:balance] @3xl/automatch:py-2.5">{AUTO_MATCH_DEMO_LABEL}</p>
       {active ? <WelcomeScene goal={looking ? 'look' : atHome ? 'home' : 'card'} example={example} cars={vehicles} settings={settings} answer={answer} disabled={!interactive} onExample={askExample}>{card}</WelcomeScene>
         : card(null)}
