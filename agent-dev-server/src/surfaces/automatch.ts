@@ -20,6 +20,7 @@ import {
   matchingAutoMatchCars,
   moreAutoMatchCars,
   pickAutoMatchCars,
+  closestAutoMatchCar,
   rankAutoMatchCars,
   roundAutoMatchKm,
   readAutoMatchCriteria,
@@ -146,7 +147,7 @@ const wishFields: Record<string, string[]> = {
   makes: ['makes'],
   models: ['models', 'makes'],
   bodyType: ['bodyType'],
-  budget: ['budgetEur', 'minimumPriceEur'],
+  budget: ['budgetEur', 'underEur', 'minimumPriceEur'],
   year: ['minimumYear'],
   fuelType: ['fuelType'],
   all: ['fuelType'],
@@ -177,11 +178,26 @@ function searchProblems(props: Record<string, unknown>): string[] {
   }
   const searching = wishes.length > 0 || types.includes('setFilters');
   const matches = matchingAutoMatchCars(criteria);
-  const picked = pickAutoMatchCars(criteria);
+  // The card picks by total cost at the distance, fuel price and years this same reply sets.
+  const setting = (type: string, field: string, current: unknown) => {
+    const action = Array.isArray(props.actions) ? props.actions.filter((item) => isRecord(item) && item.type === type).pop() : undefined;
+    const value = isRecord(action) ? action[field] : current;
+    return typeof value === 'number' ? value : Number(current);
+  };
+  const picked = pickAutoMatchCars(criteria, {
+    annualKm: setting('setAnnualKm', 'km', props.annualKm),
+    fuelPriceEur: setting('setFuelPrice', 'eur', props.fuelPriceEur),
+    ownershipYears: setting('setOwnershipYears', 'years', props.ownershipYears),
+  });
   const ids = picked.map((car) => car.id);
   if (!matches.length) {
     if (wishes.length && older.length && matchingAutoMatchCars(fresh).length) {
       return [`Nothing fits together with the earlier wishes ${older.join(', ')}. Drop them: use criteria ${JSON.stringify(fresh)} and say in message that you dropped them because nothing fitted.`];
+    }
+    const closest = closestAutoMatchCar(criteria);
+    if (closest) {
+      if (!searching || (types.includes('setFilters') && !shown.length)) return [];
+      return [`No car fits. Send the action {"type":"setFilters"} with carIds [], and say plainly that nothing fits. The card shows the closest car: ${autoMatchCarName(closest.car)}, €${closest.car.priceEur}, €${closest.overEur} over the budget.`];
     }
     return types.includes('setFilters') ? ['No car in the catalogue fits these criteria. Leave out setFilters, keep the current carIds, say plainly that nothing fits and that the card still shows the earlier cars.'] : [];
   }
@@ -247,6 +263,14 @@ function validateProps(props: Record<string, unknown>): string[] {
         props.criteria.budgetEur < 0)
     ) {
       problems.push('criteria.budgetEur must be a non-negative number.');
+    }
+    if (
+      props.criteria.underEur !== undefined &&
+      (typeof props.criteria.underEur !== 'number' ||
+        !Number.isFinite(props.criteria.underEur) ||
+        props.criteria.underEur < 0)
+    ) {
+      problems.push('criteria.underEur must be a non-negative number.');
     }
     if (
       props.criteria.minimumPriceEur !== undefined &&
@@ -361,7 +385,11 @@ function fallbackTemplate(props: Record<string, unknown>): string {
         `${short(z.carId)} ${roundAutoMatchKm(z.fromKm).toLocaleString(AUTO_MATCH_LOCALE)}–${roundAutoMatchKm(z.toKm).toLocaleString(AUTO_MATCH_LOCALE)} km`).join('; ') + '.');
     }
     const more = moreAutoMatchCars(criteria, props.carIds);
-    if (props.carIds.length === 0 && more.length === 0) lines.push(copy.emptyComparison);
+    const closest = props.carIds.length === 0 ? closestAutoMatchCar(criteria) : null;
+    if (closest) {
+      lines.push(`${copy.noMatchYet} ${fillAutoMatchCopy(copy.comesClosest, { car: closest.car.shortName })} ${autoMatchCarName(closest.car)}, ${formatEur(closest.car.priceEur)}: ` +
+        (closest.overEur > 0 ? fillAutoMatchCopy(copy.overBudget, { amount: formatEur(closest.overEur) }) : copy.atLimit));
+    } else if (props.carIds.length === 0 && more.length === 0) lines.push(copy.emptyComparison);
     else {
       if (more.length) {
         lines.push(`${more.length === 1 ? copy.oneMoreMatch : fillAutoMatchCopy(copy.moreMatches, { n: more.length })}: ` + more.map((car) =>
@@ -419,7 +447,7 @@ export const AUTOMATCH: ComponentContract = {
       type: 'array',
       required: true,
       items: { type: 'string', description: 'Exact catalogue car id.' },
-      description: 'Current selection of zero to three unique catalogue ids with a known fuel figure, in comparison-column order. Use [] during intake and when no cars remain. With setFilters, send the cars it will show: the up to three lowest-priced catalogue cars with a known fuel figure that fit criteria. Without an action, a new list alone changes nothing.',
+      description: 'Current selection of zero to three unique catalogue ids with a known fuel figure, in comparison-column order. Use [] during intake and when no cars remain. With setFilters, send the cars it will show: the up to three catalogue cars with a known fuel figure that fit criteria and have the lowest total cost at the current distance, fuel price and years; [] when none fits. Without an action, a new list alone changes nothing.',
     },
     annualKm: {
       type: 'number',
@@ -446,7 +474,8 @@ export const AUTOMATCH: ComponentContract = {
       type: 'object',
       required: true,
       items: {
-        budgetEur: { type: 'number', description: 'Current stated maximum budget in euros, when known.' },
+        budgetEur: { type: 'number', description: 'The most the shopper will pay, in euros, when they say “up to”, “max”, “budget of” or a range. A car at exactly this price fits.' },
+        underEur: { type: 'number', description: 'The price limit in euros when the shopper says “under”, “below” or “less than”. A car at exactly this price does not fit. Send this or budgetEur, not both.' },
         minimumPriceEur: { type: 'number', description: 'Lowest price in euros, only when the shopper gives a price range.' },
         makes: { type: 'array', items: { type: 'string', description: 'A brand exactly as in the catalogue, e.g. Mercedes-Benz.' }, description: 'Brands the shopper wants, when known.' },
         models: { type: 'array', items: { type: 'string', description: 'A model name such as Tiguan, X1, C 220 d or XC60.' }, description: 'Models the shopper names, when known.' },

@@ -37,13 +37,23 @@ export interface AutoMatchCar {
 /** A car with a known fuel figure: the only kind that can be ranked by total cost. */
 export type AutoMatchRaceCar = AutoMatchCar & { fuelLPer100: number };
 
+/** What a total cost depends on besides the car. */
+export interface AutoMatchCostSettings {
+  annualKm: number;
+  fuelPriceEur: number;
+  ownershipYears: number;
+}
+
 /** What the shopper asked for. Unknown wishes are left out. */
 export interface AutoMatchCriteria {
   makes?: string[];
   models?: string[];
   fuelType?: string;
   bodyType?: string;
+  /** The most the shopper will pay: "up to €20,000" includes a car at exactly that price. */
   budgetEur?: number;
+  /** "Under €20,000" does not include a car at exactly that price. */
+  underEur?: number;
   minimumPriceEur?: number;
   minimumYear?: number;
 }
@@ -172,6 +182,15 @@ export interface AutoMatchCopy {
   removed: string;
   replaced: string;
   change: string;
+  under: string;
+  onlyFits: string;
+  onlyFitsWiden: string;
+  onlyPickDistance: string;
+  noMatchYet: string;
+  comesClosest: string;
+  youAskedFor: string;
+  overBudget: string;
+  atLimit: string;
   welcomeName: string;
   welcomeTitle: string;
   welcomeText: string;
@@ -283,6 +302,15 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   removed: '{car} removed from the comparison.',
   replaced: '{to} replaced the {from}.',
   change: 'Change',
+  under: 'under {amount}',
+  onlyFits: 'Only this car fits.',
+  onlyFitsWiden: 'Only this car fits. Widen budget or year?',
+  onlyPickDistance: 'Choose how far you drive to see its total cost.',
+  noMatchYet: 'No cars match yet.',
+  comesClosest: 'Nothing fits those wishes. The {car} comes closest.',
+  youAskedFor: 'You asked for: {criteria}.',
+  overBudget: '{amount} over budget.',
+  atLimit: 'Exactly your limit, not under it.',
   welcomeName: 'AutoMatch',
   welcomeTitle: 'Race used cars on what they really cost.',
   welcomeText: '{n} used cars from a dealer in Prizren, compared by price plus fuel.',
@@ -308,8 +336,8 @@ export interface AutoMatchExample {
 }
 
 export const AUTO_MATCH_EXAMPLES: readonly AutoMatchExample[] = [
-  { label: 'German premium under €19,000', wishes: 'German premium, up to €19,000', criteria: { makes: ['BMW', 'Mercedes-Benz', 'Audi'], budgetEur: 19000 } },
-  { label: 'SUV under €20,000', wishes: 'SUVs, up to €20,000', criteria: { bodyType: 'suv', budgetEur: 20000 } },
+  { label: 'German premium under €19,000', wishes: 'German premium, under €19,000', criteria: { makes: ['BMW', 'Mercedes-Benz', 'Audi'], underEur: 19000 } },
+  { label: 'SUV under €20,000', wishes: 'SUVs, under €20,000', criteria: { bodyType: 'suv', underEur: 20000 } },
   { label: 'Volkswagen', wishes: 'Volkswagen', criteria: { makes: ['Volkswagen'] } },
 ];
 
@@ -365,6 +393,7 @@ export function readAutoMatchCriteria(value: unknown): AutoMatchCriteria {
     ...(text(v.fuelType) ? { fuelType: text(v.fuelType) } : {}),
     ...(text(v.bodyType) ? { bodyType: text(v.bodyType) } : {}),
     ...(typeof v.budgetEur === 'number' ? { budgetEur: v.budgetEur } : {}),
+    ...(typeof v.underEur === 'number' ? { underEur: v.underEur } : {}),
     ...(typeof v.minimumPriceEur === 'number' && v.minimumPriceEur > 0 ? { minimumPriceEur: v.minimumPriceEur } : {}),
     ...(typeof v.minimumYear === 'number' ? { minimumYear: v.minimumYear } : {}),
   };
@@ -395,17 +424,28 @@ export function matchesAutoMatchCriteria(car: AutoMatchCar, c: AutoMatchCriteria
     !(c.fuelType && c.fuelType !== car.fuel) &&
     !(c.bodyType && c.bodyType !== car.body) &&
     !(c.budgetEur !== undefined && car.priceEur > c.budgetEur) &&
+    !(c.underEur !== undefined && car.priceEur >= c.underEur) &&
     !(c.minimumPriceEur !== undefined && car.priceEur < c.minimumPriceEur) &&
     !(c.minimumYear !== undefined && car.year < c.minimumYear);
 }
 
 /**
  * The cars a new search puts in the comparison: up to three that fit and can be compared by cost,
- * lowest price first, then lowest mileage. The card and the server share this, so they always agree.
+ * lowest total cost first, then lowest price, then lowest mileage. The card and the server share this, so they always agree.
  */
-export function pickAutoMatchCars(criteria: AutoMatchCriteria): AutoMatchRaceCar[] {
+export function pickAutoMatchCars(criteria: AutoMatchCriteria, settings: AutoMatchCostSettings = AUTO_MATCH_DEFAULT_SHOPPER): AutoMatchRaceCar[] {
+  const total = (car: AutoMatchRaceCar) => calculateTotalCost(car, settings.annualKm, settings.fuelPriceEur, settings.ownershipYears);
   return AUTO_MATCH_CATALOG.filter(canRaceAutoMatch).filter((car) => matchesAutoMatchCriteria(car, criteria))
-    .sort((a, b) => a.priceEur - b.priceEur || a.odometerKm - b.odometerKm).slice(0, 3);
+    .sort((a, b) => total(a) - total(b) || a.priceEur - b.priceEur || a.odometerKm - b.odometerKm).slice(0, 3);
+}
+
+/** When nothing fits only because of the price limit: the cheapest car that meets every other wish. */
+export function closestAutoMatchCar(criteria: AutoMatchCriteria): { car: AutoMatchCar; overEur: number } | null {
+  const { budgetEur, underEur, ...others } = criteria;
+  const limit = Math.min(budgetEur ?? Infinity, underEur ?? Infinity);
+  if (limit === Infinity || matchingAutoMatchCars(criteria).length) return null;
+  const [car] = matchingAutoMatchCars(others).sort((a, b) => a.priceEur - b.priceEur || a.odometerKm - b.odometerKm);
+  return car ? { car, overEur: car.priceEur - limit } : null;
 }
 
 /** Every catalogue car that fits, also those without a fuel figure. */
@@ -420,9 +460,8 @@ export function moreAutoMatchCars(criteria: AutoMatchCriteria, shownIds: readonl
     .sort((a, b) => Number(canRaceAutoMatch(b)) - Number(canRaceAutoMatch(a)) || a.priceEur - b.priceEur);
 }
 
-/** "Why these cars", or nothing when there are no wishes or a shown car does not meet them. */
-export function whyTheseAutoMatchCars(criteria: AutoMatchCriteria, cars: readonly AutoMatchCar[]): string {
-  if (!Object.keys(criteria).length || !cars.length || !cars.every((car) => matchesAutoMatchCriteria(car, criteria))) return '';
+/** The shopper's wishes in words: "SUV, under €20,000". */
+export function describeAutoMatchCriteria(criteria: AutoMatchCriteria): string {
   const copy = AUTO_MATCH_COPY;
   const parts: string[] = [];
   if (criteria.makes) {
@@ -435,11 +474,18 @@ export function whyTheseAutoMatchCars(criteria: AutoMatchCriteria, cars: readonl
   if (criteria.fuelType) parts.push(criteria.fuelType);
   if (criteria.minimumYear !== undefined) parts.push(fillAutoMatchCopy(copy.fromYear, { year: criteria.minimumYear }));
   const eur = (amount: number) => `€${amount.toLocaleString(AUTO_MATCH_LOCALE)}`;
-  const { minimumPriceEur: low, budgetEur: high } = criteria;
+  const { minimumPriceEur: low, budgetEur: high, underEur: under } = criteria;
   if (low !== undefined && high !== undefined) parts.push(fillAutoMatchCopy(copy.priceRange, { from: eur(low), to: eur(high) }));
   else if (low !== undefined) parts.push(fillAutoMatchCopy(copy.atLeast, { amount: eur(low) }));
   else if (high !== undefined) parts.push(fillAutoMatchCopy(copy.upTo, { amount: eur(high) }));
-  return fillAutoMatchCopy(copy.whyTheseCars, { criteria: parts.join(', ') });
+  if (under !== undefined) parts.push(fillAutoMatchCopy(copy.under, { amount: eur(under) }));
+  return parts.join(', ');
+}
+
+/** "Why these cars", or nothing when there are no wishes or a shown car does not meet them. */
+export function whyTheseAutoMatchCars(criteria: AutoMatchCriteria, cars: readonly AutoMatchCar[]): string {
+  if (!Object.keys(criteria).length || !cars.length || !cars.every((car) => matchesAutoMatchCriteria(car, criteria))) return '';
+  return fillAutoMatchCopy(AUTO_MATCH_COPY.whyTheseCars, { criteria: describeAutoMatchCriteria(criteria) });
 }
 
 export function calculateAnnualFuelCost(
@@ -558,6 +604,8 @@ export interface AutoMatchSummary {
   ranking: { carId: string; annualFuelEur: number; totalEur: number }[];
   crossovers: { overtakerId: string; overtakenId: string; approxKm: number }[];
   cheapestByDistance: { carId: string; fromKm: number; toKm: number }[];
+  /** Only when no car fits: the car the card shows as a ghost, which is over the price limit. */
+  closestMatch?: { carId: string; priceEur: number; overBudgetEur: number };
 }
 
 export function summariseAutoMatch(

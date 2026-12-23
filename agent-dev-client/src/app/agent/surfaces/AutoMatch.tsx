@@ -8,7 +8,7 @@ import { SurfaceHeader } from '@/app/lib/a2ui/blocks/SurfaceHeader.tsx';
 import { LazyMarkdown } from '@/app/lib/components/LazyMarkdown';
 import { useMessagingStore } from '@/app/lib/hooks';
 import { WelcomeScene, riseIn, type CardStage } from '../automatch/WelcomeScene.tsx';
-import { PAINT, RaceCar, Scenery, nose, roll, useRace } from '../automatch/RaceWorld.tsx';
+import { GhostCar, PAINT, RaceCar, Scenery, nose, roll, useRace } from '../automatch/RaceWorld.tsx';
 import {
   AUTO_MATCH_CATALOG,
   AUTO_MATCH_CLOSE_EUR,
@@ -37,6 +37,8 @@ import {
   matchingAutoMatchCars,
   moreAutoMatchCars,
   pickAutoMatchCars,
+  closestAutoMatchCar,
+  describeAutoMatchCriteria,
   rankAutoMatchCars,
   readAutoMatchCriteria,
   roundAutoMatchKm,
@@ -262,7 +264,11 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   });
   /** The same ranking and crossovers the card shows, for the agent's replies. */
   const writeSummary = (s: Settings) => {
-    api?.setValue('/comparison/summary', summariseAutoMatch(carsOf(s.carIds), s.annualKm, s.fuelPriceEur, s.ownershipYears));
+    const near = s.carIds.length ? null : closestAutoMatchCar(criteria);
+    api?.setValue('/comparison/summary', {
+      ...summariseAutoMatch(carsOf(s.carIds), s.annualKm, s.fuelPriceEur, s.ownershipYears),
+      ...(near ? { closestMatch: { carId: near.car.id, priceEur: near.car.priceEur, overBudgetEur: near.overEur } } : {}),
+    });
   };
 
   useEffect(() => {
@@ -293,7 +299,9 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
       const nextChanges: Change[] = [];
       let distanceGiven = false;
       let nextTestDrives = Array.isArray(api.getValue('/comparison/testDriveResults')) ? safeIds(api.getValue('/comparison/testDriveResults')) : [];
-      for (const raw of actionList) {
+      // Distance, fuel price and years first: a search in the same reply picks its cars by the new totals.
+      const isSetting = (raw: unknown) => validAction(raw) && ['setAnnualKm', 'setFuelPrice', 'setOwnershipYears'].includes(String(raw.type));
+      for (const raw of [...actionList.filter(isSetting), ...actionList.filter((item: unknown) => !isSetting(item))]) {
         if (!validAction(raw)) { notice = 'invalid'; continue; }
         const a = raw;
         if (a.type === 'setAnnualKm' || a.type === 'setFuelPrice' || a.type === 'setOwnershipYears') {
@@ -309,8 +317,9 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
         }
         // A new search: the card picks the cars for the stated wishes itself, so the two cannot disagree.
         if (a.type === 'setFilters') {
-          const picked = pickAutoMatchCars(criteria).map((car) => car.id);
-          if (!matchingAutoMatchCars(criteria).length) { notice = 'noMatch'; continue; }
+          const picked = pickAutoMatchCars(criteria, next).map((car) => car.id);
+          // Only the price limit is in the way: the card empties and shows the closest car as a ghost.
+          if (!matchingAutoMatchCars(criteria).length && !closestAutoMatchCar(criteria)) { notice = 'noMatch'; continue; }
           notice = '';
           if (picked.length === next.carIds.length && picked.every((id) => next.carIds.includes(id))) continue;
           nextChanges.push({ kind: 'setFilters', fromIds: next.carIds, toIds: picked });
@@ -492,6 +501,10 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   const searchKey = actionList.some((a: unknown) => validAction(a) && a.type === 'setFilters') ? actionKey : '';
   const message = str(node.props.message);
   const headline = str(node.props.headline);
+  const closest = active && !vehicles.length ? closestAutoMatchCar(criteria) : null;
+  /** Said instead of naming a leader when a search found a single car. */
+  const single = vehicles.length === 1 && Object.keys(criteria).length > 0 && matchingAutoMatchCars(criteria).length === 1 && matchesAutoMatchCriteria(vehicles[0], criteria)
+    ? criteria.budgetEur !== undefined || criteria.underEur !== undefined || criteria.minimumYear !== undefined ? copy.onlyFitsWiden : copy.onlyFits : '';
   const interactive = Boolean(api) && !isHistory;
 
   const answer = atHome && !looking && messageBefore.current !== null && message !== messageBefore.current ? message || noticeText : '';
@@ -500,7 +513,8 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
       {message ? <div className="stage-md relative z-[3] max-w-prose text-[15px] leading-relaxed text-foreground/85" style={riseIn(stage, 0.3)}><LazyMarkdown text={message} /></div> : null}
       {!active || !vehicles.length ? <>
         {headline && !active ? <SurfaceHeader title={headline} /> : null}
-        {active && !moreCars.length ? <p className="text-base">{copy.emptyComparison}</p> : null}
+        {closest ? <NoMatch car={closest.car} overEur={closest.overEur} wishes={describeAutoMatchCriteria(criteria)} stage={stage} onChange={interactive ? goHome : null} /> : null}
+        {active && !moreCars.length && !closest ? <p className="text-base">{copy.emptyComparison}</p> : null}
         {active && moreCars.length ? <section className="overflow-hidden rounded-[18px] border border-border bg-card">
           {moreCars.some(canRaceAutoMatch) ? null : <p className="m-0 px-3.5 py-3 text-[15px] @3xl/automatch:px-[26px]">{copy.onlyListed}</p>}
           <ul data-testid="automatch-more" className="m-0 list-none p-0">
@@ -511,7 +525,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
         {active && noticeText ? <p role="status" aria-live="polite" className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-base">{noticeText}</p> : null}
         {active && undo.length && interactive ? <button type="button" onClick={undoLast} className={LINK}>{copy.undo}</button> : null}
       </> : <>
-        <World settings={settings} chosen={chosen && !stage?.landing} guessed={guessed} vehicles={vehicles} stage={stage} onChange={goHome} prev={previousOf(settings, changes)} why={whyTheseAutoMatchCars(criteria, vehicles)}
+        <World settings={settings} chosen={chosen && !stage?.landing} guessed={guessed} vehicles={vehicles} stage={stage} single={single} onChange={goHome} prev={previousOf(settings, changes)} why={whyTheseAutoMatchCars(criteria, vehicles)}
           status={carChange.join(' ')} notice={noticeText} moreCars={moreCars} searchKey={searchKey} lastPlaced={lastPlaced} asked={asked} interactive={interactive} hasApi={Boolean(api)} dragging={dragging}
           onKm={(km, mode) => { setGuessed(false); applySetting('annualKm', km, mode === 'keys' && draggingRef.current ? 'drag' : mode); }} onSetting={applySetting} onChoose={chooseKm} onDragStart={beginDrag} onDragEnd={endDrag} onSync={syncNow}
           onUndo={undo.length ? undoLast : null} onSwap={swapIn} onRecords={records} onTestDrive={testDrive} />
@@ -524,7 +538,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   return (
     <article ref={rootRef} className="@container/automatch mx-auto w-full max-w-container-lg space-y-4 py-2 font-source-sans-pro text-[14px] leading-normal text-foreground">
       <p role="note" translate="no" className="rounded-md bg-[hsl(var(--chart-1))] px-4 py-1.5 text-center text-[12.5px] leading-snug text-white [text-wrap:balance] @3xl/automatch:py-2.5">{AUTO_MATCH_DEMO_LABEL}</p>
-      {active ? <WelcomeScene goal={looking ? 'look' : atHome ? 'home' : 'card'} example={example} cars={vehicles} answer={answer} disabled={!interactive} onExample={askExample}>{card}</WelcomeScene>
+      {active ? <WelcomeScene goal={looking ? 'look' : atHome ? 'home' : 'card'} example={example} cars={vehicles} settings={settings} answer={answer} disabled={!interactive} onExample={askExample}>{card}</WelcomeScene>
         : card(null)}
     </article>
   );
@@ -541,6 +555,8 @@ interface WorldProps {
   vehicles: AutoMatchRaceCar[];
   /** Set while the welcome scene turns into this card, and after it. */
   stage: CardStage | null;
+  /** The headline when only one car fits the search, or empty. */
+  single: string;
   onChange: () => void;
   prev: Settings | null;
   why: string;
@@ -614,12 +630,12 @@ const World: FC<WorldProps> = (p) => {
 
   const nameList = second ? [lead.car, second.car].sort((a, b) => settings.carIds.indexOf(a.id) - settings.carIds.indexOf(b.id)).map((c) => c.shortName) : [];
   const place = { km: kmText(race.playing ? roundAutoMatchKm(saidKm) : saidKm), years: yearsText(ownershipYears) };
-  const headline = !chosen ? copy.askDistance
+  const headline = p.single ? p.single : !chosen ? copy.askDistance
     : !second ? fillAutoMatchCopy(copy.onlyCar, { car: lead.car.shortName, km: place.km })
       : close ? fillAutoMatchCopy(copy.aboutTheSame, { car: nameList[0], other: nameList[1] })
         : passed ? fillAutoMatchCopy(copy.tookLead, { car: lead.car.shortName, km: approx(passed.km) })
           : fillAutoMatchCopy(ahead ? copy.leadsBelow : copy.leadsAlways, { car: lead.car.shortName, km: ahead ? approx(ahead.km) : '' });
-  const note = !chosen ? copy.pullsAhead : [
+  const note = !chosen ? p.single ? copy.onlyPickDistance : copy.pullsAhead : [
     !second ? fillAutoMatchCopy(copy.keptFor, { amount: fmtMoney.format(lead.total), ...place })
       : close && gap < 1 ? fillAutoMatchCopy(copy.bothCost, { amount: fmtMoney.format(lead.total), ...place })
         : close ? fillAutoMatchCopy(copy.slightlyLess, { car: lead.car.shortName, amount: fmtMoney.format(gap), ...place })
@@ -739,7 +755,7 @@ const World: FC<WorldProps> = (p) => {
     <header className="relative z-[3]" style={riseIn(p.stage, 0.3)}>
       <h2 aria-live={race.playing || p.dragging ? 'off' : 'polite'} className="m-0 text-[31px] font-normal leading-[1.08] tracking-[-0.035em] [text-wrap:balance] @3xl/automatch:text-[39px]">{headline}</h2>
       <div className="mt-2 flex flex-wrap items-start justify-between gap-x-7 gap-y-2 @3xl/automatch:mt-2.5 @3xl/automatch:min-h-12 @3xl/automatch:flex-nowrap">
-        {chosen || wide ? <p data-testid="automatch-note" aria-live={race.playing || p.dragging ? 'off' : 'polite'} className="m-0 min-w-0 flex-1 text-[15px] leading-normal text-muted-foreground [text-wrap:pretty] @3xl/automatch:text-[16px]">{note}</p> : null}
+        {chosen || wide || p.single ? <p data-testid="automatch-note" aria-live={race.playing || p.dragging ? 'off' : 'polite'} className="m-0 min-w-0 flex-1 text-[15px] leading-normal text-muted-foreground [text-wrap:pretty] @3xl/automatch:text-[16px]">{note}</p> : null}
         {wide ? actions : null}
         {chosen ? null : <div className="flex flex-none flex-wrap items-center gap-2">
           {([[copy.pick15, 15000, true], [copy.pick40, 40000, true], [copy.notSure, 15000, false]] as const).map(([label, km, sure]) =>
@@ -826,6 +842,48 @@ const World: FC<WorldProps> = (p) => {
       {copy.withDieselAt} <Picker label={copy.fuelPrice} value={fuelPriceEur} disabled={!interactive} options={fuelPrices.map((n) => [n, `€${fmtFuelPrice.format(n)}`])} onPick={(v) => { race.stop(); p.onSetting('fuelPriceEur', v); }} />{' '}
       {copy.aLitre} {copy.footnote} {copy.officialFigures}</p>}
   </>;
+};
+
+/** Nothing fits the price limit: the closest car stands on the road as a ghost. */
+const NoMatch: FC<{ car: AutoMatchCar; overEur: number; wishes: string; stage: CardStage | null; onChange: (() => void) | null }> = ({ car, overEur, wishes, stage, onChange }) => {
+  const boxRef = useRef<HTMLElement | null>(null);
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const read = () => setWide(box.clientWidth >= WIDE_PX);
+    read();
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(read);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+  const road = AUTO_MATCH_KM_MIN * roll(wide) + (stage?.road ?? 0);
+  return <div className="space-y-4">
+    <header className="relative z-[3]" style={riseIn(stage, 0.3)}>
+      <h2 className="m-0 text-[31px] font-normal leading-[1.08] tracking-[-0.035em] [text-wrap:balance] @3xl/automatch:text-[39px]">{copy.noMatchYet}</h2>
+      <p role="status" className="mb-0 mt-2 text-[15px] leading-normal text-muted-foreground @3xl/automatch:text-[16px]">{fillAutoMatchCopy(copy.comesClosest, { car: car.shortName })}</p>
+    </header>
+    <div>
+      <p className="relative z-[3] mb-2 mt-0 text-sm font-medium text-muted-foreground" style={riseIn(stage, 0.38)}>{fillAutoMatchCopy(copy.youAskedFor, { criteria: wishes })}{' '}
+        {onChange ? <button type="button" onClick={onChange} className="-my-3 min-h-11 border-0 bg-transparent px-0.5 text-sm font-medium text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">{copy.change}</button> : null}</p>
+      <section ref={boxRef} data-scene-road data-testid="automatch-no-match" className={`overflow-hidden rounded-[16px] bg-[#38453b] text-white @3xl/automatch:rounded-[20px] ${stage?.covered ? 'invisible' : ''}`}>
+        <Scenery road={road} />
+        <div aria-hidden="true" className="h-[3px] bg-white opacity-85" />
+        <div className={`flex justify-between gap-3 ${wide ? 'items-center py-5 pl-[26px] pr-[90px]' : 'items-end px-3.5 pb-[18px] pt-4'}`}>
+          <div>
+            <p className="m-0 text-[16px] font-medium leading-[1.4]">{autoMatchLaneName(car)}</p>
+            <p className="m-0 text-[13px] text-[#d3dbd0]">{car.shortName.includes(String(car.year)) ? '' : `${car.year} · `}{kmText(car.odometerKm)} km</p>
+            <p className="mb-0 mt-1 flex flex-wrap items-baseline gap-x-[9px]"><span className={`font-medium leading-[1.3] tracking-[-0.02em] tabular-nums ${wide ? 'text-[24px]' : 'text-[22px]'}`}>{fmtMoney.format(car.priceEur)}</span>
+              <span className="text-[14px]">{overEur > 0 ? fillAutoMatchCopy(copy.overBudget, { amount: fmtMoney.format(overEur) }) : copy.atLimit}</span></p>
+          </div>
+          <GhostCar body={car.body} wide={wide} />
+        </div>
+        <div aria-hidden="true" data-scene-line className="h-[3px] bg-[linear-gradient(90deg,rgba(255,255,255,0.75)_50%,transparent_50%)] bg-[length:52px_3px]" style={{ backgroundPosition: `${(-road).toFixed(1)}px 0` }} />
+        <div aria-hidden="true" className="h-[38px]" />
+      </section>
+    </div>
+  </div>;
 };
 
 const Chevron: FC<{ open: boolean; className: string }> = ({ open, className }) => (

@@ -110,6 +110,14 @@ export const RaceCar: FC<{ body: AutoMatchBody; width: number; wheel?: number; l
   </svg>;
 };
 
+/** A dashed outline on the road, for a car that does not fit the wishes. */
+export const GhostCar: FC<{ body: AutoMatchBody; wide: boolean }> = ({ body, wide }) => (
+  <svg data-testid="automatch-ghost" data-body={body} aria-hidden="true" viewBox="0 0 320 96" width={wide ? 176 : 120} height={wide ? 53 : 36} className="flex-none overflow-visible">
+    <g fill="none" stroke="#d3dbd0" strokeWidth={wide ? 2.8 : 3.6} strokeDasharray={wide ? '7 6' : '9 7'} strokeLinecap="round">
+      <path d={SHAPES[body === 'unknown' ? 'sedan' : body].body} /><circle cx="66" cy="73" r="19" /><circle cx="252" cy="73" r="19" /></g>
+  </svg>
+);
+
 export interface Race {
   /** The distance being shown now. It catches up with the chosen distance, and runs ahead of it while playing. */
   view: number;

@@ -12,6 +12,7 @@ import {
   pickAutoMatchCars,
   type AutoMatchBody,
   type AutoMatchCar,
+  type AutoMatchCostSettings,
   type AutoMatchExample,
 } from '../../../../../shared/automatch.ts';
 import { Landscape, PAINT, RaceCar, canAnimate, roll } from './RaceWorld.tsx';
@@ -69,12 +70,12 @@ const COUNT = AUTO_MATCH_CATALOG.length;
 const plateName = (car: AutoMatchCar) => car.shortName.split(',')[0].replace(' 4MATIC', '');
 const oncePerName = (cars: readonly AutoMatchCar[]) => cars.filter((car, i) => cars.findIndex((other) => plateName(other) === plateName(car)) === i);
 /** Six listings for the roadside: matches and near misses for known wishes, or just listings while they are not known. */
-function choosePlates(example: AutoMatchExample | null): Plate[] {
+function choosePlates(example: AutoMatchExample | null, settings: AutoMatchCostSettings): Plate[] {
   if (!example) return oncePerName(AUTO_MATCH_CATALOG).filter((_, i) => i % 3 === 0).slice(0, PLATES).map((car) => ({ car, fits: null }));
   const { criteria } = example;
-  const picked: AutoMatchCar[] = pickAutoMatchCars(criteria);
+  const picked: AutoMatchCar[] = pickAutoMatchCars(criteria, settings);
   const hits = [...picked, ...matchingAutoMatchCars(criteria).filter((car) => !picked.includes(car))].slice(0, 4);
-  const budget = criteria.budgetEur ?? 20000;
+  const budget = criteria.underEur ?? criteria.budgetEur ?? 20000;
   const misses = oncePerName(AUTO_MATCH_CATALOG.filter((car) => !matchesAutoMatchCriteria(car, criteria)).sort((a, b) => Math.abs(a.priceEur - budget) - Math.abs(b.priceEur - budget)));
   const order = [hits[0], misses[0], hits[1], hits[2], misses[1], hits[3], ...misses.slice(2)].filter((car): car is AutoMatchCar => Boolean(car));
   return order.slice(0, PLATES).map((car) => ({ car, fits: hits.includes(car) }));
@@ -90,6 +91,8 @@ interface WelcomeSceneProps {
   example: AutoMatchExample | null;
   /** The cars in the comparison, for the drive into their lanes. */
   cars: readonly AutoMatchCar[];
+  /** The card's distance, fuel price and years, so the cars that drive in are the ones the card will pick. */
+  settings: AutoMatchCostSettings;
   /** The agent's reply when it did not change the comparison. */
   answer: string;
   disabled: boolean;
@@ -98,7 +101,7 @@ interface WelcomeSceneProps {
 }
 
 /** The welcome, the search and the way into the race, as one moving scene on the card's own road. */
-export const WelcomeScene: FC<WelcomeSceneProps> = ({ goal, example, cars, answer, disabled, onExample, children }) => {
+export const WelcomeScene: FC<WelcomeSceneProps> = ({ goal, example, cars, settings, answer, disabled, onExample, children }) => {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const s = useRef({
@@ -137,7 +140,7 @@ export const WelcomeScene: FC<WelcomeSceneProps> = ({ goal, example, cars, answe
     const calm = !canAnimate();
     size();
     if (want === 'look') {
-      Object.assign(s, { phase: 'look', m: 0, fade: 1, look: 0, trav: 0, fresh: false, full: !drivenOnce && !calm, example, plates: choosePlates(example) });
+      Object.assign(s, { phase: 'look', m: 0, fade: 1, look: 0, trav: 0, fresh: false, full: !drivenOnce && !calm, example, plates: choosePlates(example, settings) });
       drivenOnce = true;
     } else if (want === 'home') {
       const from = s.phase;
@@ -251,7 +254,7 @@ export const WelcomeScene: FC<WelcomeSceneProps> = ({ goal, example, cars, answe
     key: `home${i}`, body, paint: i, width: z.car, top: z.lane - z.lift - z.car * 0.3,
     left: left(SPOT[i], s.creep * [1, 0.8, 0.6][i] - z.car / 2 + (back ? -1 : 1) * leave * W * 1.25),
   }));
-  const crew = look ? (known && s.example ? pickAutoMatchCars(s.example.criteria) : []) : shaping ? cars : [];
+  const crew = look ? (known && s.example ? pickAutoMatchCars(s.example.criteria, settings) : []) : shaping ? cars : [];
   crew.forEach((car, i) => {
     const lane = shaping && to ? to.cars[i] ?? null : null;
     const width = lerp(z.car, lane ? lane.w : z.car, m);
