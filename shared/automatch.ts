@@ -93,21 +93,16 @@ export interface AutoMatchCopy {
   tookLead: string;
   leadsBelow: string;
   leadsAlways: string;
-  askDistance: string;
-  pullsAhead: string;
   bothCost: string;
   slightlyLess: string;
   keptFor: string;
-  guessed: string;
-  pick15: string;
-  pick40: string;
-  notSure: string;
   yourCars: string;
   yourDriving: string;
   lowest: string;
   level: string;
   moreThan: string;
-  lessBy: string;
+  moreThanLeader: string;
+  lessThanLeader: string;
   about: string;
   each: string;
   youDrive: string;
@@ -185,7 +180,6 @@ export interface AutoMatchCopy {
   under: string;
   onlyFits: string;
   onlyFitsWiden: string;
-  onlyPickDistance: string;
   noMatchYet: string;
   comesClosest: string;
   youAskedFor: string;
@@ -213,21 +207,16 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   tookLead: 'The {car} took the lead at {km} km.',
   leadsBelow: 'The {car} leads below {km} km.',
   leadsAlways: 'The {car} leads at every distance.',
-  askDistance: 'How far do you drive in a year?',
-  pullsAhead: 'The car that pulls ahead costs you least.',
   bothCost: 'Both cost {amount} at {km} km a year, kept for {years}.',
   slightlyLess: 'The {car} is {amount} less at {km} km a year, kept for {years}.',
   keptFor: '{amount} at {km} km a year, kept for {years}.',
-  guessed: 'We started with 15,000 km. Drag to change it.',
-  pick15: '15,000 km',
-  pick40: '40,000 km',
-  notSure: 'Not sure',
   yourCars: 'Your cars',
   yourDriving: 'Your driving',
   lowest: 'Lowest',
   level: 'Level',
   moreThan: '{amount} more',
-  lessBy: '{amount} less',
+  moreThanLeader: '+{amount} vs leader',
+  lessThanLeader: '−{amount} vs leader',
   about: 'About',
   each: '{amount} each',
   youDrive: 'You drive',
@@ -305,7 +294,6 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   under: 'under {amount}',
   onlyFits: 'Only this car fits.',
   onlyFitsWiden: 'Only this car fits. Widen budget or year?',
-  onlyPickDistance: 'Choose how far you drive to see its total cost.',
   noMatchYet: 'No cars match yet.',
   comesClosest: 'Nothing fits those wishes. The {car} comes closest.',
   youAskedFor: 'You asked for: {criteria}.',
@@ -412,10 +400,10 @@ function matchesModel(car: AutoMatchCar, wanted: string): boolean {
 }
 const shortMake = (make: string) => makeKey(make) === 'mercedes-benz' ? 'Mercedes' : make;
 
-/** Make and short name, for the race lanes: "BMW X1 2016". */
+/** Make, model and year, for the race lanes: "BMW X1 2016". Mileage is in the lane's details. */
 export function autoMatchLaneName(car: AutoMatchCar): string {
-  const make = shortMake(car.make);
-  return car.shortName.startsWith(make) ? car.shortName : `${make} ${car.shortName}`;
+  const model = car.shortName.split(',')[0].replace(' 4MATIC', '').replace(` ${car.year}`, '');
+  return `${shortMake(car.make)} ${model} ${car.year}`;
 }
 
 export function matchesAutoMatchCriteria(car: AutoMatchCar, c: AutoMatchCriteria): boolean {
