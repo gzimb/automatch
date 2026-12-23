@@ -217,7 +217,8 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   const [away, setAway] = useState(false);
   const [example, setExample] = useState<AutoMatchExample | null>(null);
   const raced = useRef(false);
-  if (!isHistory && (chosen || changes.length > 0 || testDrives.length > 0 ||
+  // Only saved choices count: while a reply streams in, 15,000 km is first read as 1, which is not a choice.
+  if (!isHistory && (api?.getValue(CHOSEN_PATH) === true || changes.length > 0 || testDrives.length > 0 ||
     (typeof api?.getValue('/comparison/actionFingerprint') === 'string' && !actionNotice))) raced.current = true;
   const atHome = active && !isHistory && (away || !raced.current);
   const looking = atHome && (answering || example !== null);
