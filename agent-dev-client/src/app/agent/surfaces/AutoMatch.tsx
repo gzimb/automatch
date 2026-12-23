@@ -160,6 +160,13 @@ function useAnswering(): boolean {
   return Boolean(asked) && !asked?.hidden;
 }
 
+/** True once the visitor has written, tapped or said something. The agent's greeting answers a hidden message. */
+function useVisitorActed(): boolean {
+  const store = useMessagingStore();
+  return Boolean(store.voiceAcceptedResponseId) ||
+    (store.contents as readonly { role?: string; hidden?: boolean }[]).some((item) => item.role === 'user' && !item.hidden);
+}
+
 /** One persistent response surface; all live data and arithmetic are code-owned. */
 export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   const api = useContext(A2uiSurfaceContext);
@@ -203,8 +210,10 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   const draggingRef = useRef(false);
 
   // The welcome scene is the card's home until a request has changed the comparison, and again after "Change".
-  // The agent's opening example runs no action, so it does not count as a request.
+  // Actions the agent sends with its greeting are not a request, so they are never applied.
   const answering = useAnswering();
+  const visitorActed = useVisitorActed();
+  const greetingKey = useRef('');
   const [away, setAway] = useState(false);
   const [example, setExample] = useState<AutoMatchExample | null>(null);
   const raced = useRef(false);
@@ -286,6 +295,8 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
 
   useEffect(() => {
     if (!api || !active || isHistory) return;
+    if (!visitorActed) { greetingKey.current = actionKey; return; }
+    if (actionKey && actionKey === greetingKey.current) return;
     return whenAccepted(rootRef.current, () => {
       const previousKey = str(api.getValue('/comparison/actionFingerprint'));
       if (!actionList.length) {
@@ -385,7 +396,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
       writeSummary(next);
       api.commitValue();
     });
-  }, [api, active, isHistory, actionKey, initialKey]);
+  }, [api, active, isHistory, actionKey, initialKey, visitorActed]);
 
   /**
    * Applies a visitor edit. A gesture (one whole drag, or key presses on the distance control less than
