@@ -370,7 +370,7 @@ export function autoMatchCarName(car: AutoMatchCar): string {
 
 /** The profile the demo opens with, and the comparison it gives. */
 export const AUTO_MATCH_DEFAULT_SHOPPER = {
-  criteria: { makes: ['BMW', 'Mercedes-Benz', 'Audi'], fuelType: 'diesel', budgetEur: 19000 },
+  criteria: { makes: ['BMW', 'Mercedes-Benz', 'Audi'], fuelType: 'diesel', underEur: 19000 },
   carIds: ['bmw-x1-20d-2016', 'mercedes-c220d-2017', 'mercedes-c220d-2018'],
   annualKm: 15000,
   fuelPriceEur: 1.5,
