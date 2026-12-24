@@ -257,8 +257,11 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   const answering = useAnswering();
   const visitorActed = useVisitorActed();
   /** The answer that last wrote this card. The same search asked twice gives equal props, but is a new answer. */
-  const surface = useMessagingStore().a2uiSurfaces?.surfaces.get(api?.surfaceId ?? '') as { lastTouchedResponseId?: string } | undefined;
-  const turn = surface?.lastTouchedResponseId ?? '';
+  const surface = useMessagingStore().a2uiSurfaces?.surfaces.get(api?.surfaceId ?? '') as { lastTouchedResponseId?: string; awaitingReplacement?: boolean; previewToolCallId?: string } | undefined;
+  const turnRef = useRef('');
+  // An answer's id is stamped before its content arrives, so it only counts once the content is in place.
+  if (surface && !surface.awaitingReplacement && !surface.previewToolCallId) turnRef.current = surface.lastTouchedResponseId ?? '';
+  const turn = turnRef.current;
   const seenTurn = useRef('');
   useShowAnswer(rootRef, str(node.props.message), answering, !isHistory);
   const greetingKey = useRef('');
@@ -487,6 +490,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
   const undoLast = () => {
     const snap = undo[undo.length - 1];
     if (!api || !snap) return;
+    const undone = readSettings();
     setUndo((stack) => stack.slice(0, -1));
     gesture.current = null;
     api.setValue('/comparison/carIds', snap.carIds);
@@ -497,6 +501,8 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
     api.setValue('/comparison/lastChanges', []);
     api.setValue('/comparison/actionNotice', '');
     writeSummary(snap);
+    // The change was attached to the next message, so that note gets the restored value.
+    for (const kind of ['annualKm', 'fuelPriceEur', 'ownershipYears'] as const) if (undone[kind] !== snap[kind]) stageDraft(kind);
     if (syncTimer.current !== null) { clearTimeout(syncTimer.current); syncTimer.current = null; }
     api.commitValue();
   };
