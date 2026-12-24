@@ -26,6 +26,7 @@ import {
   analyseAutoMatchDistance,
   autoMatchCarName,
   autoMatchLaneName,
+  autoMatchModelName,
   canRaceAutoMatch,
   clampAutoMatchKm,
   fillAutoMatchCopy,
@@ -547,7 +548,7 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
         {active && undo.length && interactive ? <button type="button" onClick={undoLast} className={LINK}>{copy.undo}</button> : null}
       </> : <>
         <World settings={settings} started={!stage?.landing} vehicles={vehicles} stage={stage} single={single} onChange={goHome} prev={previousOf(settings, changes)} why={whyTheseAutoMatchCars(criteria, vehicles)}
-          status={carChange.join(' ')} notice={noticeText} moreCars={moreCars} searchKey={searchKey} lastPlaced={lastPlaced} asked={asked} interactive={interactive} hasApi={Boolean(api)} dragging={dragging}
+          status={carChange.join(' ')} quiet={changes.some((c) => c.kind === 'setFilters')} notice={noticeText} moreCars={moreCars} searchKey={searchKey} asked={asked} interactive={interactive} hasApi={Boolean(api)} dragging={dragging}
           onKm={(km, mode) => applySetting('annualKm', km, mode === 'keys' && draggingRef.current ? 'drag' : mode)} onSetting={applySetting} onDragStart={beginDrag} onDragEnd={endDrag} onSync={syncNow}
           onUndo={undo.length ? undoLast : null} onSwap={swapIn} onRecords={records} onTestDrive={testDrive} />
         {testDrives.map((carId) => <p key={carId} role="status" className="rounded-[14px] border border-border bg-card p-3 text-base">{AUTO_MATCH_TEST_DRIVE_NOTICE}</p>)}
@@ -581,10 +582,11 @@ interface WorldProps {
   prev: Settings | null;
   why: string;
   status: string;
+  /** A search is announced to screen readers only: the lanes already show its cars. */
+  quiet: boolean;
   notice: string;
   moreCars: AutoMatchCar[];
   searchKey: string;
-  lastPlaced: AutoMatchRaceCar | undefined;
   asked: Record<string, boolean>;
   interactive: boolean;
   hasApi: boolean;
@@ -647,17 +649,20 @@ const World: FC<WorldProps> = (p) => {
   const ahead = turns.find((t) => t.km > saidKm);
   const mark = passed ?? ahead;
 
-  const nameList = second ? [lead.car, second.car].sort((a, b) => settings.carIds.indexOf(a.id) - settings.carIds.indexOf(b.id)).map((c) => c.shortName) : [];
+  const leadName = autoMatchModelName(lead.car);
+  /** Year and mileage are added only when a sentence has to tell two of the same model apart. */
+  const sameModel = second !== undefined && autoMatchModelName(second.car) === leadName;
+  const nameList = second ? [lead.car, second.car].sort((a, b) => settings.carIds.indexOf(a.id) - settings.carIds.indexOf(b.id)).map((c) => sameModel ? c.shortName : autoMatchModelName(c)) : [];
   const place = { km: kmText(race.playing ? roundAutoMatchKm(saidKm) : saidKm), years: yearsText(ownershipYears) };
   const headline = p.single ? p.single
-    : !second ? fillAutoMatchCopy(copy.onlyCar, { car: lead.car.shortName, km: place.km })
+    : !second ? fillAutoMatchCopy(copy.onlyCar, { car: leadName, km: place.km })
       : close ? fillAutoMatchCopy(copy.aboutTheSame, { car: nameList[0], other: nameList[1] })
-        : passed ? fillAutoMatchCopy(copy.tookLead, { car: lead.car.shortName, km: approx(passed.km) })
-          : fillAutoMatchCopy(ahead ? copy.leadsBelow : copy.leadsAlways, { car: lead.car.shortName, km: ahead ? approx(ahead.km) : '' });
+        : passed ? fillAutoMatchCopy(copy.tookLead, { car: leadName, km: approx(passed.km) })
+          : fillAutoMatchCopy(ahead ? copy.leadsBelow : copy.leadsAlways, { car: leadName, km: ahead ? approx(ahead.km) : '' });
   const note = !second ? fillAutoMatchCopy(copy.keptFor, { amount: fmtMoney.format(lead.total), ...place })
-      : close && gap < 1 ? fillAutoMatchCopy(copy.bothCost, { amount: fmtMoney.format(lead.total), ...place })
-        : close ? fillAutoMatchCopy(copy.slightlyLess, { car: lead.car.shortName, amount: fmtMoney.format(gap), ...place })
-          : fillAutoMatchCopy(copy.lessThan, { amount: fmtMoney.format(gap), car: second.car.shortName, ...place });
+      : close && gap < 1 ? fillAutoMatchCopy(copy.bothCost, { amount: fmtMoney.format(lead.total) })
+        : close ? fillAutoMatchCopy(copy.slightlyLess, { car: sameModel ? lead.car.shortName : leadName, amount: fmtMoney.format(gap) })
+          : fillAutoMatchCopy(copy.lessThan, { amount: fmtMoney.format(gap) });
 
   // Lanes: how far behind the leader a car is, as a share of the largest gap anywhere in the range.
   const spread = (km: number) => { const r = rankAutoMatchCars(vehicles, km, fuelPriceEur, ownershipYears); return r[r.length - 1].total - r[0].total; };
@@ -801,21 +806,23 @@ const World: FC<WorldProps> = (p) => {
               const lowest = lane.place === 0 && vehicles.length > 1 ? <span className="whitespace-nowrap rounded-full bg-white px-[9px] py-px text-[12.5px] font-medium leading-5 text-foreground">{copy.lowest}</span> : null;
               const extra = <>{lane.near ? <span className="whitespace-nowrap text-[13px] leading-[18px] text-[#d3dbd0]">{lane.more}</span> : null}
                 {lane.old !== null ? <s className="text-[13px] leading-[18px] text-[#d3dbd0] tabular-nums">{fmtMoney.format(lane.old)}</s> : null}</>;
+              const mileage = <span className="whitespace-nowrap text-[13px] leading-[18px] text-[#d3dbd0] tabular-nums">{Math.round(car.odometerKm / 1000)}k km</span>;
               const was = lane.was ? <span className="whitespace-nowrap text-[13px] leading-5 text-[#d3dbd0]">{lane.was}</span> : null;
               const chevron = <Chevron open={isOpen} className="text-[#d3dbd0]" />;
               const toggle = { type: 'button' as const, 'aria-expanded': isOpen, onClick: () => setOpen(isOpen ? null : car.id) };
               const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
               return <div key={car.id} data-testid="automatch-lane" data-place={lane.place + 1}>
                 <div className={`relative ${wide ? 'px-[26px]' : 'px-3.5 pb-2.5 pt-[5px]'}`}>
-                  {wide ? <div className="flex min-h-[68px] items-center">
+                  {wide ? <div className="flex min-h-[80px] items-center">
                     <button {...toggle} style={{ width: LABEL_PX }} className={`min-h-14 flex-none border-0 bg-transparent p-0 text-left text-white ${focus}`}>
                       <span className="flex items-center gap-2 pr-2 text-[15.5px] font-medium leading-[21px]"><span className="truncate">{autoMatchLaneName(car)}</span>{chevron}</span>
+                      <span className="block text-[13px] leading-[17px]">{mileage}</span>
                       <span className="flex items-center gap-2">{total}{extra}{lowest}{was}</span></button>
                     <div data-scene-car={carWidth} className="relative h-[52px] flex-1">{gapText}{vehicle}</div>
                   </div> : <>
                     <button {...toggle} className={`flex min-h-12 w-full items-center gap-[7px] border-0 bg-transparent p-0 text-left text-white ${focus}`}>
                       <span className="min-w-0"><span className="flex items-center gap-[7px] text-[15.5px] font-medium leading-[1.25]"><span className="truncate">{autoMatchLaneName(car)}</span>{chevron}</span>
-                        {lowest || was ? <span className="mt-0.5 flex items-center gap-[7px]">{lowest}{was}</span> : null}</span>
+                        <span className="mt-0.5 flex items-center gap-[7px]">{mileage}{lowest}{was}</span></span>
                       <span className="ml-auto flex flex-none flex-col items-end">{total}{extra}</span></button>
                     <div data-scene-car={carWidth} className="relative h-8">{signs.map((s) => flag(s, s.inner, '-top-0.5 h-11'))}{gapText}{vehicle}</div>
                   </>}
@@ -824,7 +831,7 @@ const World: FC<WorldProps> = (p) => {
                 {i < lanes.length - 1 ? <div aria-hidden="true" data-scene-line className="h-[3px] bg-[linear-gradient(90deg,rgba(255,255,255,0.75)_50%,transparent_50%)] bg-[length:52px_3px]" style={{ backgroundPosition: dash }} /> : null}
               </div>;
             })}
-            {levelLanes.length === 2 ? <div aria-hidden="true" className="pointer-events-none absolute right-[7px] -translate-y-1/2 whitespace-nowrap rounded-lg bg-white px-[9px] py-[5px] text-center text-[12.5px] font-medium leading-[15px] text-foreground" style={{ top: (levelLanes[0] + levelLanes[1] + 1) / 2 * 71, opacity: level.toFixed(3) }}>
+            {levelLanes.length === 2 ? <div aria-hidden="true" className="pointer-events-none absolute right-[7px] -translate-y-1/2 whitespace-nowrap rounded-lg bg-white px-[9px] py-[5px] text-center text-[12.5px] font-medium leading-[15px] text-foreground" style={{ top: (levelLanes[0] + levelLanes[1] + 1) / 2 * 83, opacity: level.toFixed(3) }}>
               {copy.about}<b className="block text-[13.5px] font-semibold leading-[17px]">{fillAutoMatchCopy(copy.each, { amount: fmtMoney.format(Math.round(top.total / 50) * 50) })}</b></div> : null}
           </div>
         </section>
@@ -838,20 +845,20 @@ const World: FC<WorldProps> = (p) => {
             <span className="font-semibold underline underline-offset-4">{moreOpen ? copy.hide : copy.show}</span><Chevron open={moreOpen} className="text-muted-foreground" />
           </button>
           {moreOpen ? <>
-            {interactive && p.moreCars.some(canRaceAutoMatch) ? <p className="m-0 px-3.5 pb-2.5 text-sm text-muted-foreground @3xl/automatch:px-[26px]">{vehicles.length < MAX_CARS || !p.lastPlaced ? copy.tapToAdd : fillAutoMatchCopy(copy.tapToSwap, { car: p.lastPlaced.shortName })}</p> : null}
+            {interactive && vehicles.length < MAX_CARS && p.moreCars.some(canRaceAutoMatch) ? <p className="m-0 px-3.5 pb-2.5 text-sm text-muted-foreground @3xl/automatch:px-[26px]">{copy.tapToAdd}</p> : null}
             <ul data-testid="automatch-more" className="m-0 list-none p-0">
               {p.moreCars.map((car) => <MoreCar key={car.id} car={car} total={canRaceAutoMatch(car) ? rankAutoMatchCars([car], saidKm, fuelPriceEur, ownershipYears)[0].total : null}
                 leader={lead.total} disabled={!interactive} onSwap={(id) => { race.stop(); setOpen(null); p.onSwap(id); }} />)}
             </ul></> : null}
         </section> : null}
       </div>
-      {p.status ? <p role="status" className="mb-0 mt-2 text-sm text-muted-foreground">{p.status}</p> : null}
+      {p.status ? <p role="status" className={p.quiet ? 'sr-only' : 'mb-0 mt-2 text-sm text-muted-foreground'}>{p.status}</p> : null}
     </div>
     {wide ? null : actions}
-    <p className="relative z-[3] m-0 text-[14px] leading-[1.6] text-muted-foreground" style={riseIn(p.stage, 0.55)}>
-      {copy.keptForLabel} <Picker label={copy.ownershipYears} value={ownershipYears} disabled={!interactive} options={YEARS.map((n) => [n, yearsText(n)])} onPick={(v) => { race.stop(); p.onSetting('ownershipYears', v); }} />{' '}
+    <p className="relative z-[3] m-0 flex flex-wrap gap-x-1.5 text-[13px] leading-[1.6] text-muted-foreground" style={riseIn(p.stage, 0.55)}>
+      <span className="whitespace-nowrap">{copy.keptForLabel} <Picker label={copy.ownershipYears} value={ownershipYears} disabled={!interactive} options={YEARS.map((n) => [n, yearsText(n)])} onPick={(v) => { race.stop(); p.onSetting('ownershipYears', v); }} />{' '}
       {copy.withDieselAt} <Picker label={copy.fuelPrice} value={fuelPriceEur} disabled={!interactive} options={fuelPrices.map((n) => [n, `€${fmtFuelPrice.format(n)}`])} onPick={(v) => { race.stop(); p.onSetting('fuelPriceEur', v); }} />{' '}
-      {copy.aLitre} {copy.footnote} {copy.officialFigures}</p>
+      {copy.aLitre}</span> <span>{copy.footnote}</span></p>
   </>;
 };
 
@@ -939,7 +946,7 @@ const MoreCar: FC<{ car: AutoMatchCar; total: number | null; leader: number; dis
     <span className="min-w-0 flex-1"><span className="block text-[15px] font-medium leading-[1.25]">{car.make} {car.model} {car.year}</span>
       <span className="block text-[13px] text-muted-foreground tabular-nums">{total === null ? '' : `${fmtMoney.format(car.priceEur)} · `}{kmText(car.odometerKm)} km · {races ? `${car.fuelLPer100.toFixed(1)} L/100 km` : copy.fuelUseUnknown}</span></span>
     <span className="flex-none text-right"><span className="block text-[16px] font-medium tabular-nums">{fmtMoney.format(total ?? car.priceEur)}</span>
-      <span className="block text-[13px] text-muted-foreground tabular-nums">{total === null ? copy.price : fillAutoMatchCopy(diff < 0 ? copy.lessThanLeader : copy.moreThanLeader, { amount: fmtMoney.format(Math.abs(diff)) })}</span></span></>;
+      {total === null ? null : <span className="block text-[13px] text-muted-foreground tabular-nums">{fillAutoMatchCopy(diff < 0 ? copy.lessThanLeader : copy.moreThanLeader, { amount: fmtMoney.format(Math.abs(diff)) })}</span>}</span></>;
   const row = 'flex min-h-[60px] min-w-0 flex-1 items-center gap-2.5 py-2 text-left text-foreground';
   return <li className="flex items-center gap-3 border-t border-border px-3.5 @3xl/automatch:gap-5 @3xl/automatch:px-[26px]">
     {races ? <button type="button" disabled={disabled} onClick={() => onSwap(car.id)} aria-label={fillAutoMatchCopy(copy.swapIn, { car: autoMatchCarName(car) })} className={`${row} border-0 bg-transparent px-0 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring`}>{body}

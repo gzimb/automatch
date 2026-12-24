@@ -197,7 +197,7 @@ function searchProblems(props: Record<string, unknown>): string[] {
     const closest = closestAutoMatchCar(criteria);
     if (closest) {
       if (!searching || (types.includes('setFilters') && !shown.length)) return [];
-      return [`No car fits. Send the action {"type":"setFilters"} with carIds [], and say plainly that nothing fits. The card shows the closest car: ${autoMatchCarName(closest.car)}, €${closest.car.priceEur}, €${closest.overEur} over the budget.`];
+      return [`No car fits. Send the action {"type":"setFilters"} with carIds [], and say plainly that nothing fits. The card shows the closest car, its price and how far over the budget it is, so do not repeat them in message.`];
     }
     return types.includes('setFilters') ? ['No car in the catalogue fits these criteria. Leave out setFilters, keep the current carIds, say plainly that nothing fits and that the card still shows the earlier cars.'] : [];
   }
@@ -205,7 +205,7 @@ function searchProblems(props: Record<string, unknown>): string[] {
   if (types.includes('setFilters') && shown.length === ids.length && ids.every((id) => shown.includes(id))) return [];
   const others = matches.length - picked.length;
   return [`Send the action {"type":"setFilters"} with carIds ${JSON.stringify(ids)}. ${matches.length} car${matches.length === 1 ? '' : 's'} fit. ` +
-    (picked.length ? `The race shows ${picked.map((car) => `${autoMatchCarName(car)} (€${car.priceEur})`).join('; ')}. Name only these as compared.` : 'None has an official fuel figure, so the card lists them without a race; say so.') +
+    (picked.length ? `The race shows ${picked.map((car) => `${autoMatchCarName(car)} (€${car.priceEur})`).join('; ')}. Do not name them or their prices in message.` : 'None has an official fuel figure, so the card lists them without a race; say so.') +
     (others && picked.length ? ` The other ${others} are listed below the race.` : '')];
 }
 
@@ -395,7 +395,7 @@ function fallbackTemplate(props: Record<string, unknown>): string {
         lines.push(`${more.length === 1 ? copy.oneMoreMatch : fillAutoMatchCopy(copy.moreMatches, { n: more.length })}: ` + more.map((car) =>
           `${autoMatchCarName(car)}, ${formatEur(car.priceEur)}, ${canRaceAutoMatch(car) ? `${car.fuelLPer100} L/100 km` : copy.fuelUseUnknown}`).join('; ') + '.');
       }
-      lines.push(copy.footnote, copy.officialFigures);
+      lines.push(copy.footnote);
     }
     if (Array.isArray(props.actions) && props.actions.some((action) => isRecord(action) && action.type === 'requestTestDrive')) {
       lines.push(AUTO_MATCH_TEST_DRIVE_NOTICE);
@@ -434,7 +434,7 @@ export const AUTOMATCH: ComponentContract = {
     message: {
       type: 'string',
       required: true,
-      description: 'The assistant’s natural-language response, always in English. Do not repeat the demo disclaimer here; the footer line under the card already shows it.',
+      description: 'The assistant’s natural-language response, always in English. Do not repeat the demo disclaimer here; the footer line under the card already shows it. After a search: one short line and one short question, with no car names or prices.',
       stream: 'grow',
     },
     mode: {

@@ -113,7 +113,6 @@ export interface AutoMatchCopy {
   stopRace: string;
   show: string;
   hide: string;
-  tapToSwap: string;
   tapToAdd: string;
   swapIn: string;
   viewShort: string;
@@ -128,7 +127,6 @@ export interface AutoMatchCopy {
   lowestTotalCost: string;
   breakdown: string;
   footnote: string;
-  officialFigures: string;
   whyTheseCars: string;
   germanPremium: string;
   upTo: string;
@@ -209,16 +207,16 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   tookLead: 'The {car} took the lead at {km} km.',
   leadsBelow: 'The {car} leads below {km} km.',
   leadsAlways: 'The {car} leads at every distance.',
-  bothCost: 'Both cost {amount} at {km} km a year, kept for {years}.',
-  slightlyLess: 'The {car} is {amount} less at {km} km a year, kept for {years}.',
+  bothCost: 'Both cost {amount}.',
+  slightlyLess: 'The {car} is {amount} less.',
   keptFor: '{amount} at {km} km a year, kept for {years}.',
   yourCars: 'Your cars',
   yourDriving: 'Your driving',
   lowest: 'Lowest',
   level: 'Level',
   moreThan: '{amount} more',
-  moreThanLeader: '+{amount} vs leader',
-  lessThanLeader: '−{amount} vs leader',
+  moreThanLeader: '+{amount}',
+  lessThanLeader: '−{amount}',
   about: 'About',
   each: '{amount} each',
   youDrive: 'You drive',
@@ -227,7 +225,6 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   stopRace: 'Stop the race',
   show: 'Show',
   hide: 'Hide',
-  tapToSwap: 'Tap a car to swap it for the {car}.',
   tapToAdd: 'Tap a car to add it.',
   swapIn: 'Swap in the {car}',
   viewShort: 'View',
@@ -235,14 +232,13 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   withDieselAt: 'with diesel at',
   aLitre: 'a litre.',
   askRecordsShort: 'Ask for records',
-  lessThan: '{amount} less than the {car} at {km} km a year, kept for {years}.',
+  lessThan: '{amount} less than the next car.',
   onlyCar: 'The {car} at {km} km a year.',
   oneYear: '1 year',
   manyYears: '{n} years',
   lowestTotalCost: 'Lowest total cost',
   breakdown: '{price} + {fuel} fuel × {years}',
-  footnote: 'Total cost is price plus fuel. Servicing, insurance, tax and resale value are not included.',
-  officialFigures: 'Official NEDC figures; real use is usually higher.',
+  footnote: 'Price + fuel. Official fuel figures; real use is higher.',
   whyTheseCars: 'Why these cars: {criteria}.',
   germanPremium: 'German premium ({makes})',
   upTo: 'up to {amount}',
@@ -402,10 +398,14 @@ function matchesModel(car: AutoMatchCar, wanted: string): boolean {
 }
 const shortMake = (make: string) => makeKey(make) === 'mercedes-benz' ? 'Mercedes' : make;
 
-/** Make, model and year, for the race lanes: "BMW X1 2016". Mileage is in the lane's details. */
+/** Make, model and year, for the race lanes: "BMW X1 2016". */
 export function autoMatchLaneName(car: AutoMatchCar): string {
-  const model = car.shortName.split(',')[0].replace(' 4MATIC', '').replace(` ${car.year}`, '');
-  return `${shortMake(car.make)} ${model} ${car.year}`;
+  return `${shortMake(car.make)} ${autoMatchModelName(car)} ${car.year}`;
+}
+
+/** Model only, for the headline: "Golf", "C 220 d". */
+export function autoMatchModelName(car: AutoMatchCar): string {
+  return car.shortName.split(',')[0].replace(' 4MATIC', '').replace(` ${car.year}`, '');
 }
 
 export function matchesAutoMatchCriteria(car: AutoMatchCar, c: AutoMatchCriteria): boolean {
