@@ -424,7 +424,7 @@ const actionItem: Record<string, PropSpec> = {
 export const AUTOMATCH: ComponentContract = {
   component: 'AutoMatch',
   purpose:
-    'AutoMatch’s single persistent response and comparison card for an independent Kosovo demo that uses real public listings from Best Auto Market, with which it is not affiliated. Always write in English. The fixed author/dealership disclosure and listing-check date remain visible on every answer. Use only the supplied catalogue; never invent an availability, listing URL, phone number, contact or confirmed transaction. The card calculates costs in code, publishes them with every crossover distance and the cheapest car by distance in /comparison/summary, and validates agent-issued actions before changing its bound state. Quote that summary instead of doing arithmetic. After a search the race starts at once at 15,000 km a year, which the shopper can edit on the card; /comparison/distanceChosen is true once they have given their own distance. Reuse surfaceId automatch-main throughout this shopping conversation.',
+    'AutoMatch’s single persistent response and comparison card for an independent Kosovo demo that uses real public listings from Best Auto Market, with which it is not affiliated. Always write in English. The footer line under the comparison always shows the dealership, the listing-check date and that this is an unofficial demo. Use only the supplied catalogue; never invent an availability, listing URL, phone number, contact or confirmed transaction. The card calculates costs in code, publishes them with every crossover distance and the cheapest car by distance in /comparison/summary, and validates agent-issued actions before changing its bound state. Quote that summary instead of doing arithmetic. After a search the race starts at once at 15,000 km a year, which the shopper can edit on the card; /comparison/distanceChosen is true once they have given their own distance. Reuse surfaceId automatch-main throughout this shopping conversation.',
   props: {
     headline: {
       type: 'string',
@@ -434,7 +434,7 @@ export const AUTOMATCH: ComponentContract = {
     message: {
       type: 'string',
       required: true,
-      description: 'The assistant’s natural-language response, always in English. Do not repeat the demo disclaimer here; the card’s banner already shows it.',
+      description: 'The assistant’s natural-language response, always in English. Do not repeat the demo disclaimer here; the footer line under the card already shows it.',
       stream: 'grow',
     },
     mode: {

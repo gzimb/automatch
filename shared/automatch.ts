@@ -61,6 +61,8 @@ export interface AutoMatchCriteria {
 export const AUTO_MATCH_DEALERSHIP_NAME = 'Best Auto Market, Prizren';
 export const AUTO_MATCH_DEMO_LABEL =
   'Independent demo by Gzim Berisha. Not affiliated with Best Auto Market. Listings from their public website on 22 December 2026.';
+/** Ends the footer line under the card. */
+export const AUTO_MATCH_DEMO_NOTE = 'Unofficial demo, not affiliated with the dealer';
 export const AUTO_MATCH_LISTINGS_CHECKED = '2026-12-22';
 export const AUTO_MATCH_TEST_DRIVE_NOTICE =
   "Demo: in a live version this request would go to the dealership's calendar. No booking has been made.";

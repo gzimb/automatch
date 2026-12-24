@@ -14,7 +14,7 @@ import {
   AUTO_MATCH_CLOSE_EUR,
   AUTO_MATCH_COPY,
   AUTO_MATCH_DEALERSHIP_NAME,
-  AUTO_MATCH_DEMO_LABEL,
+  AUTO_MATCH_DEMO_NOTE,
   AUTO_MATCH_KM_MAX,
   AUTO_MATCH_KM_MIN,
   AUTO_MATCH_KM_STEP,
@@ -552,13 +552,12 @@ export const AutoMatch: FC<A2uiNodeViewProps> = observer(({ node }) => {
           onUndo={undo.length ? undoLast : null} onSwap={swapIn} onRecords={records} onTestDrive={testDrive} />
         {testDrives.map((carId) => <p key={carId} role="status" className="rounded-[14px] border border-border bg-card p-3 text-base">{AUTO_MATCH_TEST_DRIVE_NOTICE}</p>)}
       </>}
-      <p className="m-0 text-[13px] text-muted-foreground" style={riseIn(stage, 0.6)}>{AUTO_MATCH_DEALERSHIP_NAME} · {copy.listingsChecked} {formatAutoMatchListingDate()}</p>
+      <p className="m-0 text-[13px] text-muted-foreground" style={riseIn(stage, 0.6)}>{AUTO_MATCH_DEALERSHIP_NAME} · {copy.listingsChecked} {formatAutoMatchListingDate()} · {AUTO_MATCH_DEMO_NOTE}</p>
     </div>
   );
 
   return (
     <article ref={rootRef} className={`@container/automatch mx-auto scroll-mt-8 w-full max-w-container-lg space-y-4 pt-2 ${atHome ? 'pb-2' : 'pb-16'} font-source-sans-pro text-[14px] leading-normal text-foreground`}>
-      <p role="note" translate="no" className="rounded-md bg-[hsl(var(--chart-1))] px-4 py-1.5 text-center text-[12.5px] leading-snug text-white [text-wrap:balance] @3xl/automatch:py-2.5">{AUTO_MATCH_DEMO_LABEL}</p>
       {active ? <WelcomeScene goal={looking ? 'look' : atHome ? 'home' : 'card'} example={example} cars={vehicles} settings={settings} answer={answer} disabled={!interactive} onExample={askExample}>{card}</WelcomeScene>
         : card(null)}
     </article>
