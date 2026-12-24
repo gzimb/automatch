@@ -9,6 +9,7 @@ import {
   AUTO_MATCH_KM_MIN,
   AUTO_MATCH_LOCALE,
   AUTO_MATCH_TEST_DRIVE_NOTICE,
+  adviceText,
   analyseAutoMatchDistance,
   fillAutoMatchCopy,
   formatAutoMatchListingDate,
@@ -25,6 +26,7 @@ import {
   roundAutoMatchKm,
   readAutoMatchCriteria,
   whyTheseAutoMatchCars,
+  type AutoMatchCostSettings,
   type AutoMatchRaceCar,
 } from '../../../shared/automatch.ts';
 
@@ -45,6 +47,28 @@ const actionKeys: Record<string, string[]> = {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The distance, fuel price and years a reply ends with, after its own actions. */
+function settingsAfter(props: Record<string, unknown>): AutoMatchCostSettings {
+  const setting = (type: string, field: string, current: unknown) => {
+    const action = Array.isArray(props.actions) ? props.actions.filter((item) => isRecord(item) && item.type === type).pop() : undefined;
+    const value = isRecord(action) ? action[field] : current;
+    return typeof value === 'number' ? value : Number(current);
+  };
+  return {
+    annualKm: setting('setAnnualKm', 'km', props.annualKm),
+    fuelPriceEur: setting('setFuelPrice', 'eur', props.fuelPriceEur),
+    ownershipYears: setting('setOwnershipYears', 'years', props.ownershipYears),
+  };
+}
+
+/** After a search that starts a race, the reply is the card's own advice sentence. Otherwise it is what the agent wrote. */
+function replyOf(props: Record<string, unknown>): unknown {
+  if (!Array.isArray(props.actions) || !props.actions.some((action) => isRecord(action) && action.type === 'setFilters')) return props.message;
+  const s = settingsAfter(props);
+  const cars = pickAutoMatchCars(readAutoMatchCriteria(props.criteria), s);
+  return adviceText(rankAutoMatchCars(cars, s.annualKm, s.fuelPriceEur, s.ownershipYears)) || props.message;
 }
 
 function buildNode(props: Record<string, unknown>): A2uiComponentNode {
@@ -179,20 +203,11 @@ function searchProblems(props: Record<string, unknown>): string[] {
   const searching = wishes.length > 0 || types.includes('setFilters');
   const matches = matchingAutoMatchCars(criteria);
   // The card picks by total cost at the distance, fuel price and years this same reply sets.
-  const setting = (type: string, field: string, current: unknown) => {
-    const action = Array.isArray(props.actions) ? props.actions.filter((item) => isRecord(item) && item.type === type).pop() : undefined;
-    const value = isRecord(action) ? action[field] : current;
-    return typeof value === 'number' ? value : Number(current);
-  };
-  const picked = pickAutoMatchCars(criteria, {
-    annualKm: setting('setAnnualKm', 'km', props.annualKm),
-    fuelPriceEur: setting('setFuelPrice', 'eur', props.fuelPriceEur),
-    ownershipYears: setting('setOwnershipYears', 'years', props.ownershipYears),
-  });
+  const picked = pickAutoMatchCars(criteria, settingsAfter(props));
   const ids = picked.map((car) => car.id);
   if (!matches.length) {
     if (wishes.length && older.length && matchingAutoMatchCars(fresh).length) {
-      return [`Nothing fits together with the earlier wishes ${older.join(', ')}. Drop them: use criteria ${JSON.stringify(fresh)} and say in message that you dropped them because nothing fitted.`];
+      return [`Nothing fits together with the earlier wishes ${older.join(', ')}. Drop them: use criteria ${JSON.stringify(fresh)} because nothing fitted.`];
     }
     const closest = closestAutoMatchCar(criteria);
     if (closest) {
@@ -205,7 +220,7 @@ function searchProblems(props: Record<string, unknown>): string[] {
   if (types.includes('setFilters') && shown.length === ids.length && ids.every((id) => shown.includes(id))) return [];
   const others = matches.length - picked.length;
   return [`Send the action {"type":"setFilters"} with carIds ${JSON.stringify(ids)}. ${matches.length} car${matches.length === 1 ? '' : 's'} fit. ` +
-    (picked.length ? `The race shows ${picked.map((car) => `${autoMatchCarName(car)} (€${car.priceEur})`).join('; ')}. Do not name them or their prices in message.` : 'None has an official fuel figure, so the card lists them without a race; say so.') +
+    (picked.length ? `The race shows ${picked.map((car) => `${autoMatchCarName(car)} (€${car.priceEur})`).join('; ')}. ${picked.length > 1 ? 'Write message as “Comparing your cars.”: the card replaces it with its advice.' : 'Do not name it or its price in message.'}` : 'None has an official fuel figure, so the card lists them without a race; say so.') +
     (others && picked.length ? ` The other ${others} are listed below the race.` : '')];
 }
 
@@ -349,7 +364,7 @@ function fallbackTemplate(props: Record<string, unknown>): string {
     AUTO_MATCH_DEMO_LABEL,
     `${AUTO_MATCH_DEALERSHIP_NAME} · ${copy.listingsChecked} ${formatAutoMatchListingDate()}`,
     typeof props.headline === 'string' ? `# ${props.headline}` : '',
-    typeof props.message === 'string' ? props.message : '',
+    typeof props.message === 'string' ? String(replyOf(props)) : '',
   ].filter(Boolean);
 
   if (props.mode === 'comparison' && isValidCarIds(props.carIds)) {
@@ -434,7 +449,7 @@ export const AUTOMATCH: ComponentContract = {
     message: {
       type: 'string',
       required: true,
-      description: 'The assistant’s natural-language response, always in English. Do not repeat the demo disclaimer here; the footer line under the card already shows it. After a search: one short line and one short question, with no car names or prices.',
+      description: 'The assistant’s natural-language response, always in English. Do not repeat the demo disclaimer here; the footer line under the card already shows it. After a search that races two or more cars write only “Comparing your cars.”: the card replaces it with one sentence of advice from its own numbers. After any other search: one short line and one short question, with no car names or prices.',
       stream: 'grow',
     },
     mode: {
@@ -508,6 +523,7 @@ export const AUTOMATCH: ComponentContract = {
     '/comparison/actionNotice': { valueType: 'string' },
     '/comparison/testDriveResults': { valueType: 'object' },
     '/comparison/summary': { valueType: 'object' },
+    '/comparison/search': { valueType: 'object' },
   },
   actions: {
     request_service_records: {
@@ -525,7 +541,7 @@ export const AUTOMATCH: ComponentContract = {
       },
     },
   },
-  compose: (props) => [buildNode(props)],
+  compose: (props) => [buildNode({ ...props, message: replyOf(props) })],
   composePartial: (partialProps) => {
     const node = buildPartialNode(partialProps);
     return node ? { nodes: [node] } : { nodes: [] };

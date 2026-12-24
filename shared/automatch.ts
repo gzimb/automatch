@@ -61,8 +61,6 @@ export interface AutoMatchCriteria {
 export const AUTO_MATCH_DEALERSHIP_NAME = 'Best Auto Market, Prizren';
 export const AUTO_MATCH_DEMO_LABEL =
   'Independent demo by Gzim Berisha. Not affiliated with Best Auto Market. Listings from their public website on 22 December 2026.';
-/** Ends the footer line under the card. */
-export const AUTO_MATCH_DEMO_NOTE = 'Unofficial demo, not affiliated with the dealer';
 export const AUTO_MATCH_LISTINGS_CHECKED = '2026-12-22';
 export const AUTO_MATCH_TEST_DRIVE_NOTICE =
   "Demo: in a live version this request would go to the dealership's calendar. No booking has been made.";
@@ -92,11 +90,10 @@ export interface AutoMatchCopy {
   emptyComparison: string;
   costsLeast: string;
   aboutTheSame: string;
+  twinsTheSame: string;
   tookLead: string;
   leadsBelow: string;
   leadsAlways: string;
-  bothCost: string;
-  slightlyLess: string;
   keptFor: string;
   yourCars: string;
   yourDriving: string;
@@ -116,11 +113,12 @@ export interface AutoMatchCopy {
   tapToAdd: string;
   swapIn: string;
   viewShort: string;
-  keptForLabel: string;
+  footer: string;
+  leavesCars: string;
+  tapToRemove: string;
+  forYears: string;
   withDieselAt: string;
-  aLitre: string;
   askRecordsShort: string;
-  lessThan: string;
   onlyCar: string;
   oneYear: string;
   manyYears: string;
@@ -204,11 +202,10 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   emptyComparison: 'No cars are in this comparison yet. Tell me which cars you would like to compare.',
   costsLeast: 'The {car} costs least at {km} km a year.',
   aboutTheSame: 'The {car} and the {other} cost about the same.',
+  twinsTheSame: 'The two {car}s cost about the same.',
   tookLead: 'The {car} took the lead at {km} km.',
   leadsBelow: 'The {car} leads below {km} km.',
   leadsAlways: 'The {car} leads at every distance.',
-  bothCost: 'Both cost {amount}.',
-  slightlyLess: 'The {car} is {amount} less.',
   keptFor: '{amount} at {km} km a year, kept for {years}.',
   yourCars: 'Your cars',
   yourDriving: 'Your driving',
@@ -220,7 +217,7 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   about: 'About',
   each: '{amount} each',
   youDrive: 'You drive',
-  kmAYear: 'km a year',
+  kmAYear: 'km a year,',
   playRace: 'Play the race from 5,000 to 60,000 km',
   stopRace: 'Stop the race',
   show: 'Show',
@@ -228,17 +225,18 @@ export const AUTO_MATCH_COPY: AutoMatchCopy = {
   tapToAdd: 'Tap a car to add it.',
   swapIn: 'Swap in the {car}',
   viewShort: 'View',
-  keptForLabel: 'Kept for',
+  footer: '{n} cars from {dealer}, checked {date}. Unofficial demo, not affiliated with the dealer.',
+  leavesCars: '{wish}, {n} cars',
+  tapToRemove: '{wish}, tap to remove',
+  forYears: 'for',
   withDieselAt: 'with diesel at',
-  aLitre: 'a litre.',
   askRecordsShort: 'Ask for records',
-  lessThan: '{amount} less than the next car.',
   onlyCar: 'The {car} at {km} km a year.',
   oneYear: '1 year',
   manyYears: '{n} years',
   lowestTotalCost: 'Lowest total cost',
   breakdown: '{price} + {fuel} fuel × {years}',
-  footnote: 'Price + fuel. Official fuel figures; real use is higher.',
+  footnote: 'Total = price + fuel. Service, insurance and tax are not included. Real fuel use is usually higher.',
   whyTheseCars: 'Why these cars: {criteria}.',
   germanPremium: 'German premium ({makes})',
   upTo: 'up to {amount}',
@@ -332,6 +330,13 @@ export function fillAutoMatchCopy(template: string, values: Record<string, strin
   return template.replace(/\{(\w+)\}/g, (all, key: string) => (key in values ? String(values[key]) : all));
 }
 
+/** The one line under the card. */
+export function autoMatchFooter(): string {
+  return fillAutoMatchCopy(AUTO_MATCH_COPY.footer, {
+    n: AUTO_MATCH_CATALOG.length, dealer: AUTO_MATCH_DEALERSHIP_NAME.split(',')[0], date: formatAutoMatchListingDate(),
+  });
+}
+
 export const AUTO_MATCH_RANKS = ['1st', '2nd', '3rd'] as const;
 
 export function getAutoMatchCar(carId: unknown): AutoMatchCar | undefined {
@@ -403,9 +408,15 @@ export function autoMatchLaneName(car: AutoMatchCar): string {
   return `${shortMake(car.make)} ${autoMatchModelName(car)} ${car.year}`;
 }
 
-/** Model only, for the headline: "Golf", "C 220 d". */
+/** Model only: "Golf", "C 220 d". */
 export function autoMatchModelName(car: AutoMatchCar): string {
   return car.shortName.split(',')[0].replace(' 4MATIC', '').replace(` ${car.year}`, '');
+}
+
+/** The shortest name that is still clear in this race: the year is added only when the same model races with another year. */
+export function autoMatchRaceName(car: AutoMatchCar, cars: readonly AutoMatchCar[]): string {
+  const model = autoMatchModelName(car);
+  return cars.some((other) => autoMatchModelName(other) === model && other.year !== car.year) ? `${model} ${car.year}` : model;
 }
 
 export function matchesAutoMatchCriteria(car: AutoMatchCar, c: AutoMatchCriteria): boolean {
@@ -476,6 +487,63 @@ export function describeAutoMatchCriteria(criteria: AutoMatchCriteria): string {
 export function whyTheseAutoMatchCars(criteria: AutoMatchCriteria, cars: readonly AutoMatchCar[]): string {
   if (!Object.keys(criteria).length || !cars.length || !cars.every((car) => matchesAutoMatchCriteria(car, criteria))) return '';
   return fillAutoMatchCopy(AUTO_MATCH_COPY.whyTheseCars, { criteria: describeAutoMatchCriteria(criteria) });
+}
+
+/** The follow-up buttons a shopper has tapped, with the value of each. */
+export interface AutoMatchAsked { budget?: number; body?: AutoMatchBody; year?: number }
+export type AutoMatchFollowUpKey = keyof AutoMatchAsked;
+export interface AutoMatchFollowUp {
+  key: AutoMatchFollowUpKey;
+  value: number | string;
+  label: string;
+  /** How many cars it leaves, also those without a fuel figure. */
+  count: number;
+  /** Tapped already: another tap takes it back. */
+  on: boolean;
+}
+const FOLLOW_UPS: { key: AutoMatchFollowUpKey; values: (number | AutoMatchBody)[] }[] = [
+  { key: 'budget', values: [16000, 18000, 20000, 22000, 25000, 30000] },
+  { key: 'body', values: ['suv', 'sedan', 'hatchback'] },
+  { key: 'year', values: [2021, 2020, 2019, 2018, 2017] },
+];
+
+/** The same wishes with one follow-up added, or taken back with no value. */
+export function withAutoMatchFollowUp(criteria: AutoMatchCriteria, key: AutoMatchFollowUpKey, value?: number | string): AutoMatchCriteria {
+  const { budgetEur, underEur, bodyType, minimumYear, ...rest } = criteria;
+  const budget = { ...(budgetEur !== undefined ? { budgetEur } : {}), ...(underEur !== undefined ? { underEur } : {}) };
+  const body = bodyType !== undefined ? { bodyType } : {};
+  const year = minimumYear !== undefined ? { minimumYear } : {};
+  if (key === 'budget') return { ...rest, ...body, ...year, ...(value !== undefined ? { underEur: Number(value) } : {}) };
+  if (key === 'body') return { ...rest, ...budget, ...year, ...(value !== undefined ? { bodyType: String(value) } : {}) };
+  return { ...rest, ...budget, ...body, ...(value !== undefined ? { minimumYear: Number(value) } : {}) };
+}
+
+/**
+ * Follow-up questions as buttons: budget, body type and year, when not asked for yet. Each one narrows the
+ * search and still leaves at least two cars that can race.
+ */
+export function autoMatchFollowUps(criteria: AutoMatchCriteria, asked: AutoMatchAsked = {}): AutoMatchFollowUp[] {
+  const copy = AUTO_MATCH_COPY;
+  const all = matchingAutoMatchCars(criteria).length;
+  const given: Record<AutoMatchFollowUpKey, boolean> = {
+    budget: criteria.budgetEur !== undefined || criteria.underEur !== undefined || criteria.minimumPriceEur !== undefined,
+    body: criteria.bodyType !== undefined,
+    year: criteria.minimumYear !== undefined,
+  };
+  const label = (key: AutoMatchFollowUpKey, value: number | string) => key === 'budget' ? `Under €${Number(value).toLocaleString(AUTO_MATCH_LOCALE)}`
+    : key === 'year' ? `${value} or newer` : value === 'suv' ? copy.suv : value === 'sedan' ? copy.sedan : copy.hatchback;
+  return FOLLOW_UPS.flatMap(({ key, values }): AutoMatchFollowUp[] => {
+    const tapped = asked[key];
+    if (tapped !== undefined) return [{ key, value: tapped, label: label(key, tapped), count: all, on: true }];
+    if (given[key] || all <= 3) return [];
+    const options = values.map((value) => ({ value, left: matchingAutoMatchCars(withAutoMatchFollowUp(criteria, key, value)) }))
+      .filter(({ left }) => left.length < all && left.filter(canRaceAutoMatch).length > 1);
+    // Budget and year: the step that comes closest to halving the list.
+    const off = (n: number) => Math.abs(n - all / 2);
+    if (key !== 'body') options.sort((a, b) => off(a.left.length) - off(b.left.length) || b.left.length - a.left.length);
+    const [best] = options;
+    return best ? [{ key, value: best.value, label: label(key, best.value), count: best.left.length, on: false }] : [];
+  });
 }
 
 export function calculateAnnualFuelCost(
@@ -583,6 +651,59 @@ export function rankAutoMatchCars(
     .sort((x, y) => x.total - y.total || x.car.priceEur - y.car.priceEur);
 }
 
+/** A piece of the advice sentence. The key facts are bold. */
+export interface AutoMatchAdvicePart { text: string; bold: boolean }
+
+/** Up to this much more in total is a small price for a clearly less used car. */
+const ADVICE_DEAL_EUR = 1000;
+const ADVICE_FEWER_KM = 20000;
+const ADVICE_TIE_KM = 10000;
+const ADVICE_WORN_KM = 150000;
+
+/**
+ * One sentence of advice about a race, only when the numbers prove it. Takes the ranking from
+ * `rankAutoMatchCars`. The card shows it under the headline and the agent's reply to a search is the same sentence.
+ */
+export function advise(ranking: readonly { car: AutoMatchRaceCar; total: number }[]): AutoMatchAdvicePart[] {
+  const [top, next] = ranking;
+  if (!top || !next) return [];
+  const cars = ranking.map((r) => r.car);
+  const text = (value: string): AutoMatchAdvicePart => ({ text: value, bold: false });
+  const bold = (value: string): AutoMatchAdvicePart => ({ text: value, bold: true });
+  const eur = (amount: number) => `€${Math.round(amount).toLocaleString(AUTO_MATCH_LOCALE)}`;
+  const km = (distance: number) => `${roundAutoMatchKm(distance).toLocaleString(AUTO_MATCH_LOCALE)} km`;
+  const name = (car: AutoMatchCar) => autoMatchRaceName(car, cars);
+  const call = (car: AutoMatchCar) => name(car) === name(top.car) ? `the other ${name(car)}`
+    : cars.filter((other) => name(other) === name(car)).length > 1 ? 'the next car' : `the ${name(car)}`;
+  const gap = next.total - top.total;
+
+  // The same money: which one is less used?
+  if (gap < AUTO_MATCH_CLOSE_EUR) {
+    const [less, more] = top.car.odometerKm <= next.car.odometerKm ? [top.car, next.car] : [next.car, top.car];
+    const fewer = more.odometerKm - less.odometerKm;
+    if (fewer < ADVICE_TIE_KM) return [text('Choose the one with the better service records.')];
+    return [text(`${name(less) === name(more) ? 'One of them' : `The ${name(less)}`} has `), bold(`${km(fewer)} less`), text(less.year > more.year ? ' on it and is newer.' : ' on it.')];
+  }
+  // A little more money for a clearly less used car: the most distance saved for each euro.
+  const [deal] = ranking.slice(1)
+    .map((r) => ({ car: r.car, extra: r.total - top.total, fewer: top.car.odometerKm - r.car.odometerKm, newer: r.car.year - top.car.year }))
+    .filter((d) => d.extra <= ADVICE_DEAL_EUR && d.fewer >= ADVICE_FEWER_KM)
+    .sort((a, b) => b.fewer / b.extra - a.fewer / a.extra);
+  if (deal) {
+    const years = deal.newer === 1 ? '1 year' : `${deal.newer} years`;
+    return [text('For '), bold(`${eur(deal.extra)} more`), text(`, ${call(deal.car)}${deal.newer > 0 ? ` is ${years} newer, with ` : ' has '}`), bold(`${km(deal.fewer)} less`), text(' on it.')];
+  }
+  const fewer = next.car.odometerKm - top.car.odometerKm;
+  if (fewer >= ADVICE_FEWER_KM) return [bold(`${eur(gap)} less`), text(` than ${call(next.car)}, with `), bold(`${km(fewer)} less`), text(' on it.')];
+  if (top.car.odometerKm >= ADVICE_WORN_KM) return [text('It has '), bold(km(top.car.odometerKm)), text(' on it, so ask for the service records first.')];
+  return [bold(`${eur(gap)} less`), text(` than ${call(next.car)}.`)];
+}
+
+/** The advice as plain text, for the agent's reply. */
+export function adviceText(ranking: readonly { car: AutoMatchRaceCar; total: number }[]): string {
+  return advise(ranking).map((part) => part.text).join('');
+}
+
 /** Crossover distances are quoted to the nearest 1,000 km, as "~19,000 km". */
 export function roundAutoMatchKm(km: number): number {
   return Math.round(km / 1000) * 1000;
@@ -594,6 +715,10 @@ export interface AutoMatchSummary {
   ranking: { carId: string; annualFuelEur: number; totalEur: number }[];
   crossovers: { overtakerId: string; overtakenId: string; approxKm: number }[];
   cheapestByDistance: { carId: string; fromKm: number; toKm: number }[];
+  /** The sentence under the headline, or empty with fewer than two cars. */
+  advice: string;
+  /** The wishes the card shows now, with any follow-up buttons the shopper tapped. */
+  criteria?: AutoMatchCriteria;
   /** Only when no car fits: the car the card shows as a ghost, which is over the price limit. */
   closestMatch?: { carId: string; priceEur: number; overBudgetEur: number };
 }
@@ -611,5 +736,6 @@ export function summariseAutoMatch(
     ranking: ranking.map((r) => ({ carId: r.car.id, annualFuelEur: r.annualFuel, totalEur: r.total })),
     crossovers: crossovers.map((c) => ({ overtakerId: c.overtakerId, overtakenId: c.overtakenId, approxKm: roundAutoMatchKm(c.km) })),
     cheapestByDistance: zones.map((z) => ({ carId: z.carId, fromKm: roundAutoMatchKm(z.fromKm), toKm: roundAutoMatchKm(z.toKm) })),
+    advice: adviceText(ranking),
   };
 }
